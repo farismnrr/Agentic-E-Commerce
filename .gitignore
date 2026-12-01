@@ -1,0 +1,28 @@
+# Environment variables
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Dependencies & Build
+node_modules/
+.next/
+out/
+dist/
+.turbo/
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+coverage/
+
+# Local data / uploads (if any)
+media/
+tmp/
+
+# AI subscription CLI auth state
+.ai-plans/

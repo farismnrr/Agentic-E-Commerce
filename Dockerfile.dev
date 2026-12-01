@@ -1,0 +1,25 @@
+FROM node:22-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN corepack enable && corepack prepare pnpm@latest --activate
+
+# Install Claude Code & OpenAI Codex CLIs inside the container
+RUN npm install --prefix /opt/cli --no-audit --no-fund \
+    @anthropic-ai/claude-code \
+    @openai/codex \
+    && ln -s /opt/cli/node_modules/.bin/claude /usr/local/bin/claude \
+    && ln -s /opt/cli/node_modules/.bin/codex /usr/local/bin/codex
+
+WORKDIR /app
+
+COPY package.json ./
+RUN pnpm install
+
+EXPOSE 3000
+
+CMD ["pnpm", "dev", "-H", "0.0.0.0"]
