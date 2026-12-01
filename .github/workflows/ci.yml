@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   validate:
-    name: Full Validation (Typecheck, React Doctor, Build)
+    name: Full Validation (Audit, Typecheck, Lint, React Doctor, Build)
     runs-on: ubuntu-latest
 
     steps:
@@ -43,8 +43,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Vulnerability audit (0 vulns)
+        run: pnpm audit --audit-level=low
+
       - name: TypeScript typecheck
-        run: pnpm exec tsc --noEmit
+        run: pnpm typecheck
+
+      - name: ESLint (0 warnings)
+        run: pnpm lint
 
       - name: React Doctor health check
         run: npx -y react-doctor@latest --verbose --no-telemetry
