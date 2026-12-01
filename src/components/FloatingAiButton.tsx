@@ -6,14 +6,10 @@ import { useStore } from "@/context/StoreContext";
 import { Button } from "@/components/ui/button";
 
 export function FloatingAiButton() {
-  const { setIsAiOpen, playingScore } = useStore();
+  const { setIsAiOpen } = useStore();
 
   return (
-    <div
-      className={`fixed right-20 z-40 transition-all duration-200 ${
-        playingScore ? "bottom-24 sm:bottom-24" : "bottom-5"
-      }`}
-    >
+    <div className="fixed bottom-5 right-20 z-40">
       <Button
         size="lg"
         onClick={() => setIsAiOpen(true)}

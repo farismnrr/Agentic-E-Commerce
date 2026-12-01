@@ -4,9 +4,11 @@ import React, { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { toast } from "sonner";
 import { useStore } from "@/context/StoreContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -17,25 +19,39 @@ function LoginForm() {
   const { login, setIsCartOpen } = useStore();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const isCheckoutRedirect = searchParams.get("checkout") === "1";
 
-  const finishAuth = (targetEmail: string, role: "customer" | "admin", name?: string) => {
-    login(targetEmail, role, name);
+  const redirectAfterAuth = (role: "customer" | "admin") => {
+    if (role === "admin") {
+      router.push("/dashboard");
+      return;
+    }
     if (isCheckoutRedirect) {
       setIsCartOpen(true);
       router.push("/");
-    } else if (role === "admin") {
-      router.push("/dashboard");
     } else {
       router.push("/library");
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) return;
-    const role = email.toLowerCase().includes("admin") ? "admin" : "customer";
-    finishAuth(email.trim(), role);
+    if (!email.trim() || !password) return;
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      const user = await login(email.trim(), password);
+      toast.success(`Signed in as ${user.name}`);
+      redirectAfterAuth(user.role);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Sign in failed.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -79,61 +95,53 @@ function LoginForm() {
             </CardHeader>
 
             <CardContent className="space-y-4">
-              <form onSubmit={handleSubmit} className="space-y-3">
+              {errorMsg && (
+                <div className="rounded-xl bg-destructive/10 p-3 text-xs text-destructive">
+                  {errorMsg}
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
                 <div className="space-y-1">
                   <Label htmlFor="login-email" className="text-xs">
-                    Email
+                    Email <span className="text-destructive" aria-hidden="true">*</span>
                   </Label>
                   <Input
                     id="login-email"
                     type="email"
                     required
-                    placeholder="pianist@solstave.com"
+                    placeholder="customer@solstave.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="login-password" className="text-xs">
-                    Password
-                  </Label>
-                  <Input
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="login-password" className="text-xs">
+                      Password <span className="text-destructive" aria-hidden="true">*</span>
+                    </Label>
+                    <Link
+                      href="/forgot-password"
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
+                  <PasswordInput
                     id="login-password"
-                    type="password"
                     required
+                    autoComplete="current-password"
                     placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
                 </div>
-                <Button type="submit" className="w-full">
-                  Sign In
+                <Button type="submit" className="w-full" disabled={submitting}>
+                  {submitting ? "Signing in..." : "Sign In"}
                 </Button>
               </form>
 
               <Separator />
-
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-muted-foreground">Quick demo access</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => finishAuth("pianist@solstave.com", "customer", "Clara Pianist")}
-                  >
-                    Demo Customer
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => finishAuth("owner@solstave.com", "admin", "Store Owner")}
-                  >
-                    Demo Owner (Admin)
-                  </Button>
-                </div>
-              </div>
 
               <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
                 <span>New to Solstave?</span>

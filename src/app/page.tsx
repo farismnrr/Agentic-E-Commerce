@@ -3,11 +3,8 @@ import { Navbar } from "@/components/Navbar";
 import { HeroSection } from "@/components/HeroSection";
 import { BentoCollections } from "@/components/BentoCollections";
 import { CatalogSection } from "@/components/CatalogSection";
-import { AudioCompanionDock } from "@/components/AudioCompanionDock";
 import { FloatingAiButton } from "@/components/FloatingAiButton";
-import { ScoreDetailModal } from "@/components/ScoreDetailModal";
-import { AiConciergeDrawer } from "@/components/AiConciergeDrawer";
-import { CartCheckoutDrawer } from "@/components/CartCheckoutDrawer";
+import { StorefrontDrawers } from "@/components/StorefrontDrawers";
 
 export default function HomePage() {
   return (
@@ -25,11 +22,8 @@ export default function HomePage() {
         </div>
       </footer>
 
-      <AudioCompanionDock />
       <FloatingAiButton />
-      <ScoreDetailModal />
-      <AiConciergeDrawer />
-      <CartCheckoutDrawer />
+      <StorefrontDrawers />
     </div>
   );
 }

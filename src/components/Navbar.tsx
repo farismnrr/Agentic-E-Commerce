@@ -5,7 +5,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ShoppingBag,
-  Search,
   LayoutDashboard,
   Library,
   LogOut,
@@ -93,15 +92,6 @@ export function Navbar() {
         </div>
 
         <div className="flex items-center gap-2">
-          {!isDashboard && !isLibrary && (
-            <Button variant="outline" size="sm" asChild className="hidden lg:inline-flex rounded-full">
-              <a href="#hero-search">
-                <Search className="h-3.5 w-3.5" />
-                <span>Search scores</span>
-              </a>
-            </Button>
-          )}
-
           <Button size="sm" onClick={() => setIsCartOpen(true)} className="rounded-full">
             <ShoppingBag className="h-3.5 w-3.5" />
             <span>Cart</span>

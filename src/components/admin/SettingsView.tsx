@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
-import { Plus, Eye, EyeOff, Lock, Trash2, ExternalLink, CheckCircle2, Copy } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Plus, Eye, EyeOff, Lock, Trash2, ExternalLink, CheckCircle2, Copy, Loader2 } from "lucide-react";
 import { useStore } from "@/context/StoreContext";
+import { toast } from "sonner";
+import { ChangePasswordCard } from "@/components/ChangePasswordCard";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,22 +40,20 @@ interface ConnectedProvider {
   enabled: boolean;
 }
 
-const INITIAL_PROVIDERS: ConnectedProvider[] = [
-  {
-    id: "plan:claude",
-    name: "Claude",
+interface SubscriptionPrompt {
+  url: string;
+  code?: string;
+}
+
+function buildPlanProvider(program: PlanProgram): ConnectedProvider {
+  return {
+    id: `plan:${program}`,
+    name: program === "claude" ? "Claude" : "ChatGPT",
     kind: "plan",
-    badge: "Claude Pro or Max plan",
+    badge: program === "claude" ? "Claude Pro or Max plan" : "ChatGPT Plus or Pro plan",
     enabled: true,
-  },
-  {
-    id: "plan:chatgpt",
-    name: "ChatGPT",
-    kind: "plan",
-    badge: "ChatGPT Plus or Pro plan",
-    enabled: true,
-  },
-];
+  };
+}
 
 function SettingsSection({
   title,
@@ -121,20 +121,17 @@ export function SettingsView() {
   const [storeName, setStoreName] = useState(storeSettings.storeName);
   const [supportEmail, setSupportEmail] = useState(storeSettings.supportEmail);
   const [signedUrlMinutes, setSignedUrlMinutes] = useState(String(storeSettings.signedUrlMinutes));
-  const [requireAccountCheckout, setRequireAccountCheckout] = useState(true);
+  const [requireAccountCheckout, setRequireAccountCheckout] = useState(
+    storeSettings.requireAccountCheckout
+  );
 
   // Midtrans Payments
   const [midtransProd, setMidtransProd] = useState(storeSettings.midtransProduction);
   const [merchantId, setMerchantId] = useState(storeSettings.midtransMerchantId);
-  const [channels, setChannels] = useState({
-    qris: true,
-    bca: true,
-    gopay: true,
-    card: true,
-  });
+  const [channels, setChannels] = useState(storeSettings.channels);
 
   // Connected Providers (1:1 mirror of agentic-ai-workspace)
-  const [providers, setProviders] = useState<ConnectedProvider[]>(INITIAL_PROVIDERS);
+  const [providers, setProviders] = useState<ConnectedProvider[]>([]);
   const [addOpen, setAddOpen] = useState(false);
   const [kind, setKind] = useState<ProviderKind>("anthropic");
   const [viaPlan, setViaPlan] = useState(false);
@@ -145,15 +142,22 @@ export function SettingsView() {
 
   // Subscription Sign-In Dialog
   const [signInProgram, setSignInProgram] = useState<PlanProgram | null>(null);
+  const [planPrompt, setPlanPrompt] = useState<SubscriptionPrompt | null>(null);
+  const [signInLoading, setSignInLoading] = useState(false);
+  const [signInSubmitting, setSignInSubmitting] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [claudeCode, setClaudeCode] = useState("");
 
-  // Three Model Tiers
-  const [thinkingModel, setThinkingModel] = useState("claude:opus");
-  const [thinkingEffort, setThinkingEffort] = useState("high");
-  const [defaultModel, setDefaultModel] = useState("claude:sonnet");
-  const [defaultEffort, setDefaultEffort] = useState("medium");
-  const [fastModel, setFastModel] = useState("claude:haiku");
-  const [fastEffort, setFastEffort] = useState("low");
+  // Single Active Model (derived from the single active provider)
+  const [availableModels, setAvailableModels] = useState<{ id: string; label: string }[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [providersError, setProvidersError] = useState<string | null>(null);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+
+  const activeProvider = providers.find((p) => p.enabled) ?? null;
+  const activeProviderId = activeProvider?.id ?? null;
+  const activeProviderKind = activeProvider?.kind ?? null;
 
   const planProgram: PlanProgram | undefined =
     kind === "anthropic" ? "claude" : kind === "openai" ? "chatgpt" : undefined;
@@ -161,64 +165,337 @@ export function SettingsView() {
 
   const triggerSaved = () => {
     setSavedToast(true);
+    toast.success("Settings saved");
     setTimeout(() => setSavedToast(false), 2500);
   };
 
-  const handleSaveGeneral = (e: React.FormEvent) => {
+  const handleSaveGeneral = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateStoreSettings({
-      ...storeSettings,
-      storeName,
-      supportEmail,
-      signedUrlMinutes: Math.max(5, parseInt(signedUrlMinutes, 10) || 15),
-      midtransProduction: midtransProd,
-      midtransMerchantId: merchantId,
-    });
-    triggerSaved();
+    try {
+      await updateStoreSettings({
+        storeName,
+        supportEmail,
+        signedUrlMinutes: Math.max(5, parseInt(signedUrlMinutes, 10) || 15),
+        requireAccountCheckout,
+        midtransProduction: midtransProd,
+        midtransMerchantId: merchantId,
+        channels,
+      });
+      triggerSaved();
+    } catch (err) {
+      setProvidersError(err instanceof Error ? err.message : "Failed to save settings");
+    }
   };
 
-  const handleAddKeyProvider = (e: React.FormEvent) => {
+  const handleAddKeyProvider = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!provName.trim() || !apiKey.trim()) return;
-    const raw = apiKey.trim();
-    const hint = raw.length > 8 ? `${raw.slice(0, 4)}…${raw.slice(-4)}` : "…key";
-    setProviders((prev) => [
-      ...prev,
-      {
-        id: `key-${Date.now()}`,
-        name: provName.trim(),
-        kind,
-        badge: kind === "compatible" ? baseUrl.trim() || "localhost gateway" : "API key",
-        keyHint: hint,
-        enabled: true,
-      },
-    ]);
-    setApiKey("");
-    setBaseUrl("");
-    setAddOpen(false);
-  };
-
-  const handleCompletePlanSignIn = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!signInProgram) return;
-    const planId = `plan:${signInProgram}`;
-    if (!providers.some((p) => p.id === planId)) {
+    setProvidersError(null);
+    try {
+      const res = await fetch("/api/admin/ai/providers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: provName.trim(),
+          kind,
+          baseUrl: kind === "compatible" ? baseUrl.trim() || undefined : undefined,
+          apiKey: apiKey.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        setProvidersError(body.detail ?? `Failed to add provider (HTTP ${res.status})`);
+        return;
+      }
+      const created = (await res.json()) as {
+        id: string;
+        name: string;
+        kind: ProviderKind;
+        badge: string;
+        keyHint?: string;
+      };
+      await updateStoreSettings({ activeAiProvider: created.id });
       setProviders((prev) => [
-        ...prev,
+        ...prev.map((item) => ({ ...item, enabled: false })),
         {
-          id: planId,
-          name: signInProgram === "claude" ? "Claude" : "ChatGPT",
-          kind: "plan",
-          badge:
-            signInProgram === "claude"
-              ? "Claude Pro or Max plan"
-              : "ChatGPT Plus or Pro plan",
+          id: created.id,
+          name: created.name,
+          kind: created.kind,
+          badge: created.badge,
+          keyHint: created.keyHint,
           enabled: true,
         },
       ]);
+      setApiKey("");
+      setBaseUrl("");
+      setAddOpen(false);
+    } catch (err) {
+      setProvidersError(err instanceof Error ? err.message : "Failed to save API provider");
     }
+  };
+
+  const refreshPlanProviders = useCallback(async () => {
+    try {
+      setProvidersError(null);
+      const [claudeRes, chatgptRes, dbRes] = await Promise.all([
+        fetch("/api/subscriptions/claude", { cache: "no-store" }),
+        fetch("/api/subscriptions/chatgpt", { cache: "no-store" }),
+        fetch("/api/admin/ai/providers", { cache: "no-store" }),
+      ]);
+      if (!claudeRes.ok || !chatgptRes.ok) {
+        const failed = !claudeRes.ok ? claudeRes : chatgptRes;
+        const body = (await failed.json().catch(() => ({}))) as {
+          detail?: string;
+          error?: string;
+        };
+        setProvidersError(
+          body.detail ?? body.error ?? `Failed to load providers (HTTP ${failed.status})`
+        );
+        return;
+      }
+
+      const claudeData = (await claudeRes.json()) as { connected?: boolean };
+      const chatgptData = (await chatgptRes.json()) as { connected?: boolean };
+      const dbData = dbRes.ok
+        ? ((await dbRes.json()) as {
+            providers?: {
+              id: string;
+              name: string;
+              kind: ProviderKind;
+              badge: string;
+              keyHint?: string;
+            }[];
+          })
+        : { providers: [] };
+
+      setProviders(() => {
+        const keyProviders: ConnectedProvider[] = (dbData.providers ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          kind: p.kind,
+          badge: p.badge,
+          keyHint: p.keyHint,
+          enabled: false,
+        }));
+        const planProviders: ConnectedProvider[] = [];
+        if (claudeData.connected) planProviders.push(buildPlanProvider("claude"));
+        if (chatgptData.connected) planProviders.push(buildPlanProvider("chatgpt"));
+
+        const merged = [...planProviders, ...keyProviders];
+        const targetId = storeSettings.activeAiProvider;
+        const hasTarget = targetId && merged.some((p) => p.id === targetId);
+        return merged.map((item, idx) => ({
+          ...item,
+          enabled: hasTarget ? item.id === targetId : idx === 0,
+        }));
+      });
+    } catch (err) {
+      setProvidersError(
+        err instanceof Error ? err.message : "Network error while checking connected providers."
+      );
+    }
+  }, [storeSettings.activeAiProvider]);
+
+  useEffect(() => {
+    void refreshPlanProviders();
+  }, [refreshPlanProviders]);
+
+  useEffect(() => {
+    if (!activeProviderId || !activeProviderKind) {
+      setAvailableModels([]);
+      setSelectedModel("");
+      setModelsError(null);
+      return;
+    }
+
+    if (activeProviderKind !== "plan") {
+      setModelsError(null);
+      const staticModels =
+        activeProviderKind === "anthropic"
+          ? [
+              { id: "claude-sonnet-4-6", label: "Claude Sonnet" },
+              { id: "claude-opus-4-6", label: "Claude Opus" },
+              { id: "claude-haiku-4-5", label: "Claude Haiku" },
+            ]
+          : activeProviderKind === "openai"
+            ? [
+                { id: "gpt-5.4", label: "GPT-5.4" },
+                { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
+              ]
+            : [{ id: "default", label: "Default Local Model" }];
+      setAvailableModels(staticModels);
+      setSelectedModel((prev) =>
+        staticModels.some((m) => m.id === prev) ? prev : (staticModels[0]?.id ?? "")
+      );
+      return;
+    }
+
+    let cancelled = false;
+    const program: PlanProgram = activeProviderId === "plan:claude" ? "claude" : "chatgpt";
+    setModelsLoading(true);
+    setModelsError(null);
+    fetch(`/api/subscriptions/${program}/models`, { cache: "no-store" })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => ({}))) as {
+          models?: { id: string; label: string }[];
+          detail?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(
+            body.detail ?? body.error ?? `Failed to load models (HTTP ${res.status})`
+          );
+        }
+        return body.models ?? [];
+      })
+      .then((models) => {
+        if (cancelled) return;
+        setAvailableModels(models);
+        setSelectedModel((prev) =>
+          models.some((m) => m.id === prev) ? prev : (models[0]?.id ?? "")
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAvailableModels([]);
+          setSelectedModel("");
+          setModelsError(
+            err instanceof Error ? err.message : "Failed to load models from provider."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setModelsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProviderId, activeProviderKind]);
+
+  useEffect(() => {
+    if (signInProgram !== "chatgpt" || !planPrompt) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch("/api/subscriptions/chatgpt", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { connected?: boolean };
+        if (data.connected) {
+          await refreshPlanProviders();
+          setSignInProgram(null);
+          setPlanPrompt(null);
+          setSignInError(null);
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [signInProgram, planPrompt, refreshPlanProviders]);
+
+  const startPlanSignIn = async (program: PlanProgram) => {
+    setSignInProgram(program);
+    setPlanPrompt(null);
+    setSignInError(null);
     setClaudeCode("");
-    setSignInProgram(null);
+    setSignInLoading(true);
+    try {
+      const res = await fetch(`/api/subscriptions/${program}/start`, { method: "POST" });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setSignInError(
+          err.error === "unavailable"
+            ? "The sign-in CLI is unavailable right now."
+            : "Could not start sign-in. Please try again."
+        );
+        return;
+      }
+      const prompt = (await res.json()) as SubscriptionPrompt;
+      setPlanPrompt(prompt);
+    } catch {
+      setSignInError("Network error while starting sign-in.");
+    } finally {
+      setSignInLoading(false);
+    }
+  };
+
+  const handleCompletePlanSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!signInProgram) return;
+
+    if (signInProgram === "chatgpt") {
+      await refreshPlanProviders();
+      setSignInProgram(null);
+      setPlanPrompt(null);
+      return;
+    }
+
+    setSignInError(null);
+    setSignInSubmitting(true);
+    try {
+      const res = await fetch("/api/subscriptions/claude/code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: claudeCode }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setSignInError(
+          err.error === "bad_code"
+            ? "That code does not look right. Please paste the full code from Claude."
+            : err.error === "no_sign_in"
+              ? "Sign-in session expired. Please close and try again."
+              : "Verification failed. Please check the code and try again."
+        );
+        return;
+      }
+      await refreshPlanProviders();
+      setClaudeCode("");
+      setPlanPrompt(null);
+      setSignInProgram(null);
+    } catch {
+      setSignInError("Network error while verifying code.");
+    } finally {
+      setSignInSubmitting(false);
+    }
+  };
+
+  const handleRemoveProvider = async (p: ConnectedProvider) => {
+    setProvidersError(null);
+    if (p.kind === "plan") {
+      const program: PlanProgram = p.id === "plan:claude" ? "claude" : "chatgpt";
+      try {
+        const res = await fetch(`/api/subscriptions/${program}`, { method: "DELETE" });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { detail?: string; error?: string };
+          setProvidersError(
+            body.detail ?? body.error ?? `Failed to disconnect ${p.name} (HTTP ${res.status})`
+          );
+          return;
+        }
+      } catch (err) {
+        setProvidersError(
+          err instanceof Error ? err.message : `Failed to disconnect ${p.name}.`
+        );
+        return;
+      }
+    } else {
+      try {
+        const res = await fetch(`/api/admin/ai/providers/${p.id}`, { method: "DELETE" });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { detail?: string };
+          setProvidersError(body.detail ?? `Failed to remove ${p.name} (HTTP ${res.status})`);
+          return;
+        }
+      } catch (err) {
+        setProvidersError(err instanceof Error ? err.message : `Failed to remove ${p.name}.`);
+        return;
+      }
+    }
+    if (p.enabled) {
+      void updateStoreSettings({ activeAiProvider: null, activeAiModel: null });
+    }
+    setProviders((prev) => prev.filter((item) => item.id !== p.id));
   };
 
   return (
@@ -247,7 +524,7 @@ export function SettingsView() {
         </TabsList>
 
         {/* 1. GENERAL */}
-        <TabsContent value="general">
+        <TabsContent value="general" className="space-y-6">
           <form onSubmit={handleSaveGeneral} className="space-y-6">
             <SettingsSection title="Store Identity">
               <SettingsRow
@@ -316,6 +593,8 @@ export function SettingsView() {
               </Button>
             </div>
           </form>
+
+          <ChangePasswordCard />
         </TabsContent>
 
         {/* 2. PAYMENTS */}
@@ -428,6 +707,11 @@ export function SettingsView() {
               </Button>
             }
           >
+            {providersError && (
+              <p className="bg-destructive/10 px-4 py-3 text-xs text-destructive">
+                {providersError}
+              </p>
+            )}
             {providers.length === 0 ? (
               <p className="px-4 py-8 text-center text-xs text-muted-foreground">
                 No providers connected yet. Click Add provider to connect Claude, ChatGPT, or an
@@ -455,21 +739,21 @@ export function SettingsView() {
                   <div className="flex shrink-0 items-center gap-2">
                     <Switch
                       checked={p.enabled}
-                      onCheckedChange={(checked) =>
+                      onCheckedChange={(checked) => {
                         setProviders((prev) =>
-                          prev.map((item) =>
-                            item.id === p.id ? { ...item, enabled: checked } : item
-                          )
-                        )
-                      }
+                          prev.map((item) => ({
+                            ...item,
+                            enabled: checked ? item.id === p.id : false,
+                          }))
+                        );
+                        void updateStoreSettings({ activeAiProvider: checked ? p.id : null });
+                      }}
                       aria-label={`Toggle ${p.name}`}
                     />
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() =>
-                        setProviders((prev) => prev.filter((item) => item.id !== p.id))
-                      }
+                      onClick={() => void handleRemoveProvider(p)}
                       aria-label={`Remove ${p.name}`}
                       className="h-8 w-8 text-muted-foreground hover:text-destructive"
                     >
@@ -482,62 +766,57 @@ export function SettingsView() {
           </SettingsSection>
 
           <SettingsSection
-            title="Assistant models"
-            description="Choose which model powers customer chat and writing assistance."
+            title="Assistant model"
+            description="Choose the model used by your store assistant."
           >
-            {[
-              {
-                label: "Thinking",
-                hint: "Writing & planning",
-                model: thinkingModel,
-                setModel: setThinkingModel,
-                effort: thinkingEffort,
-                setEffort: setThinkingEffort,
-              },
-              {
-                label: "Default",
-                hint: "Customer music assistant",
-                model: defaultModel,
-                setModel: setDefaultModel,
-                effort: defaultEffort,
-                setEffort: setDefaultEffort,
-              },
-              {
-                label: "Fast",
-                hint: "Quick tags & summaries",
-                model: fastModel,
-                setModel: setFastModel,
-                effort: fastEffort,
-                setEffort: setFastEffort,
-              },
-            ].map((tier) => (
-              <SettingsRow key={tier.label} label={tier.label} description={tier.hint}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select value={tier.model} onValueChange={tier.setModel}>
-                    <SelectTrigger className="h-8 w-44 text-xs">
-                      <SelectValue />
+            {modelsError && (
+              <p className="bg-destructive/10 px-4 py-3 text-xs text-destructive">
+                {modelsError}
+              </p>
+            )}
+            {!activeProvider ? (
+              <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+                Enable a connected provider above to select a model.
+              </p>
+            ) : (
+              <>
+                <SettingsRow
+                  label="Active model"
+                  description={`Models available from ${activeProvider.name}.`}
+                >
+                  <Select
+                    value={selectedModel || storeSettings.activeAiModel || ""}
+                    onValueChange={(val) => {
+                      setSelectedModel(val);
+                      void updateStoreSettings({ activeAiModel: val });
+                    }}
+                    disabled={modelsLoading || availableModels.length === 0}
+                  >
+                    <SelectTrigger className="h-8 w-full text-xs sm:w-56">
+                      <SelectValue
+                        placeholder={modelsLoading ? "Loading models..." : "Select a model"}
+                      />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="claude:opus">Claude · Opus</SelectItem>
-                      <SelectItem value="claude:sonnet">Claude · Sonnet</SelectItem>
-                      <SelectItem value="claude:haiku">Claude · Haiku</SelectItem>
-                      <SelectItem value="chatgpt:gpt-5-codex">ChatGPT · GPT-5 Codex</SelectItem>
+                      {availableModels.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
-                  <Select value={tier.effort} onValueChange={tier.setEffort}>
-                    <SelectTrigger className="h-8 w-32 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="low">Effort: low</SelectItem>
-                      <SelectItem value="medium">Effort: medium</SelectItem>
-                      <SelectItem value="high">Effort: high</SelectItem>
-                      <SelectItem value="xhigh">Effort: xhigh</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </SettingsRow>
-            ))}
+                </SettingsRow>
+
+                <SettingsRow
+                  label="Reasoning effort"
+                  description="Automatically adjusts thinking depth based on each request."
+                >
+                  <Badge variant="secondary" className="text-[11px] font-medium">
+                    Auto
+                  </Badge>
+                </SettingsRow>
+              </>
+            )}
           </SettingsSection>
 
           {/* Add Provider Dialog */}
@@ -682,7 +961,7 @@ export function SettingsView() {
                       type="button"
                       onClick={() => {
                         setAddOpen(false);
-                        setSignInProgram(planProgram);
+                        void startPlanSignIn(planProgram);
                       }}
                     >
                       Sign in with {planProgram === "claude" ? "Claude" : "ChatGPT"}
@@ -698,7 +977,16 @@ export function SettingsView() {
           </Dialog>
 
           {/* Subscription Sign-In Dialog */}
-          <Dialog open={!!signInProgram} onOpenChange={(open) => !open && setSignInProgram(null)}>
+          <Dialog
+            open={!!signInProgram}
+            onOpenChange={(open) => {
+              if (!open) {
+                setSignInProgram(null);
+                setPlanPrompt(null);
+                setSignInError(null);
+              }
+            }}
+          >
             <DialogContent className="sm:max-w-md">
               <DialogHeader>
                 <DialogTitle>
@@ -710,61 +998,91 @@ export function SettingsView() {
               </DialogHeader>
 
               <form onSubmit={handleCompletePlanSignIn} className="space-y-4">
-                <div className="space-y-3 text-xs">
-                  <div className="space-y-2">
-                    <p className="text-foreground">
-                      1.{" "}
-                      {signInProgram === "claude"
-                        ? "Open Claude and sign in. It shows you a code when you are done."
-                        : "Open ChatGPT and sign in."}
-                    </p>
-                    <Button type="button" variant="outline" size="sm" asChild>
-                      <a
-                        href={
-                          signInProgram === "claude"
-                            ? "https://claude.ai/login"
-                            : "https://auth.openai.com/device"
-                        }
-                        target="_blank"
-                        rel="noreferrer noopener"
+                {signInLoading ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Starting sign-in session...</span>
+                  </div>
+                ) : signInError && !planPrompt ? (
+                  <div className="rounded-xl bg-destructive/10 p-4 text-xs text-destructive">
+                    {signInError}
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-xs">
+                    <div className="space-y-2">
+                      <p className="text-foreground">
+                        1.{" "}
+                        {signInProgram === "claude"
+                          ? "Open Claude and sign in. It shows you a code when you are done."
+                          : "Open ChatGPT and sign in."}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        asChild={Boolean(planPrompt?.url)}
+                        disabled={!planPrompt?.url}
                       >
-                        <span>Open {signInProgram === "claude" ? "Claude" : "ChatGPT"}</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    </Button>
-                  </div>
+                        {planPrompt?.url ? (
+                          <a href={planPrompt.url} target="_blank" rel="noreferrer noopener">
+                            <span>Open {signInProgram === "claude" ? "Claude" : "ChatGPT"}</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        ) : (
+                          <span>Waiting for sign-in link...</span>
+                        )}
+                      </Button>
+                    </div>
 
-                  <Separator />
+                    <Separator />
 
-                  <div className="space-y-2">
-                    <p className="text-foreground">
-                      2.{" "}
-                      {signInProgram === "claude"
-                        ? "Paste that code here."
-                        : "Type this code on that page. This window updates when you are done."}
-                    </p>
-                    {signInProgram === "chatgpt" ? (
-                      <div className="rounded-xl bg-muted px-4 py-3 text-center text-lg font-semibold tracking-widest text-foreground select-all">
-                        WDJB-49KQ
-                      </div>
-                    ) : (
-                      <Input
-                        required
-                        placeholder="Paste authorization code..."
-                        value={claudeCode}
-                        onChange={(e) => setClaudeCode(e.target.value)}
-                      />
-                    )}
+                    <div className="space-y-2">
+                      <p className="text-foreground">
+                        2.{" "}
+                        {signInProgram === "claude"
+                          ? "Paste that code here."
+                          : "Type this code on that page. This window updates when you are done."}
+                      </p>
+                      {signInProgram === "chatgpt" ? (
+                        <div className="rounded-xl bg-muted px-4 py-3 text-center text-lg font-semibold tracking-widest text-foreground select-all">
+                          {planPrompt?.code ?? "------"}
+                        </div>
+                      ) : (
+                        <Input
+                          required
+                          placeholder="Paste authorization code..."
+                          value={claudeCode}
+                          onChange={(e) => setClaudeCode(e.target.value)}
+                          disabled={signInSubmitting}
+                        />
+                      )}
+                      {signInError && (
+                        <p className="text-[11px] text-destructive">{signInError}</p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <DialogFooter>
-                  <Button type="button" variant="ghost" onClick={() => setSignInProgram(null)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setSignInProgram(null);
+                      setPlanPrompt(null);
+                      setSignInError(null);
+                    }}
+                  >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={signInProgram === "claude" && !claudeCode.trim()}>
-                    Continue
-                  </Button>
+                  {signInProgram === "claude" && (
+                    <Button
+                      type="submit"
+                      disabled={signInLoading || signInSubmitting || !planPrompt || !claudeCode.trim()}
+                    >
+                      {signInSubmitting ? "Verifying..." : "Continue"}
+                    </Button>
+                  )}
                 </DialogFooter>
               </form>
             </DialogContent>

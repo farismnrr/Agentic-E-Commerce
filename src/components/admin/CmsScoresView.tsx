@@ -11,15 +11,17 @@ import {
   ArrowLeft,
   Lock,
   Upload,
-  FileAudio,
   X,
+  Undo2,
 } from "lucide-react";
 import { useStore } from "@/context/StoreContext";
+import { toast } from "sonner";
+import { apiFetch, readApiError } from "@/lib/api-client";
 import {
   formatIdr,
   type Difficulty,
   type ScoreEdition,
-} from "@/data/mock-scores";
+} from "@/data/scores";
 import { ScoreSheetPlate } from "@/components/ScoreSheetPlate";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -65,12 +67,18 @@ export function CmsScoresView() {
   const [formPrice, setFormPrice] = useState("65000");
   const [formDescription, setFormDescription] = useState("");
   const [formEditionNotes, setFormEditionNotes] = useState("");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfFileName, setPdfFileName] = useState<string>("");
   const [pdfFileSize, setPdfFileSize] = useState<string>("");
-  const [midiFileName, setMidiFileName] = useState<string>("");
-  const [midiFileSize, setMidiFileSize] = useState<string>("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [previousAiCopy, setPreviousAiCopy] = useState<{
+    description: string;
+    editionNotes: string;
+  } | null>(null);
   const pdfInputRef = React.useRef<HTMLInputElement>(null);
-  const midiInputRef = React.useRef<HTMLInputElement>(null);
 
   const formatBytes = (bytes: number) =>
     bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -88,20 +96,22 @@ export function CmsScoresView() {
     setEditingScore(null);
     setFormTitle("");
     setFormComposer("");
-    setFormArranger("Urtext Critical Edition");
-    setFormEra("Contemporary");
+    setFormArranger("");
+    setFormEra("");
     setFormInstrument("Solo Piano");
     setFormDifficulty("Intermediate");
-    setFormKey("C Major");
-    setFormBpm("76");
-    setFormPages("8");
-    setFormPrice("65000");
+    setFormKey("");
+    setFormBpm("");
+    setFormPages("");
+    setFormPrice("0");
     setFormDescription("");
     setFormEditionNotes("");
+    setPdfFile(null);
     setPdfFileName("");
     setPdfFileSize("");
-    setMidiFileName("");
-    setMidiFileSize("");
+    setSaveError(null);
+    setAiError(null);
+    setPreviousAiCopy(null);
     setMode("edit");
   }
 
@@ -119,74 +129,137 @@ export function CmsScoresView() {
     setFormPrice(String(score.priceIdr));
     setFormDescription(score.description);
     setFormEditionNotes(score.editionNotes);
+    setPdfFile(null);
     setPdfFileName(score.pdfFileName ?? `${score.catalogNo}.pdf`);
-    setPdfFileSize("1.4 MB");
-    setMidiFileName(score.midiFileName ?? `${score.catalogNo}.mid`);
-    setMidiFileSize("24 KB");
+    setPdfFileSize("");
+    setSaveError(null);
+    setAiError(null);
+    setPreviousAiCopy(null);
     setMode("edit");
   }
 
-  function handleSaveScore(e: React.FormEvent) {
+  async function handleSaveScore(e: React.FormEvent) {
     e.preventDefault();
-    const priceIdr = Math.max(10000, parseInt(formPrice, 10) || 65000);
+    setSaveError(null);
+    const parsedPrice = parseInt(formPrice, 10);
+    const priceIdr = Number.isNaN(parsedPrice) ? 0 : Math.max(0, parsedPrice);
     const tempoBpm = Math.max(30, parseInt(formBpm, 10) || 76);
     const pages = Math.max(1, parseInt(formPages, 10) || 8);
 
-    if (editingScore) {
-      updateScore({
-        ...editingScore,
-        title: formTitle.trim() || editingScore.title,
-        composer: formComposer.trim() || editingScore.composer,
-        arranger: formArranger.trim() || editingScore.arranger,
-        era: formEra.trim() || editingScore.era,
-        instrument: formInstrument,
-        difficulty: formDifficulty,
-        keySignature: formKey.trim() || editingScore.keySignature,
-        tempoBpm,
-        pages,
-        priceIdr,
-        description: formDescription.trim() || editingScore.description,
-        editionNotes: formEditionNotes.trim() || editingScore.editionNotes,
-        pdfFileName: pdfFileName || `${editingScore.catalogNo}.pdf`,
-        midiFileName: midiFileName || undefined,
-      });
-    } else {
-      const nextNum = 600 + scores.length + 1;
-      const catalogNo = `SL-0${nextNum}`;
-      createScore({
-        id: `custom-${Date.now()}`,
-        catalogNo,
-        title: formTitle.trim() || "Untitled Score",
-        composer: formComposer.trim() || "Solstave Editorial",
-        arranger: formArranger.trim() || "Urtext Critical Edition",
-        era: formEra.trim() || "Contemporary",
-        instrument: formInstrument,
-        collection: "conservatory-piano",
-        difficulty: formDifficulty,
-        grade: "",
-        keySignature: formKey.trim() || "C Major",
-        tempoBpm,
-        pages,
-        duration: "",
-        moods: ["Lyrical"],
-        occasions: ["Recital"],
-        priceIdr,
-        coverImage: "/images/cover-piano-nocturne.webp",
-        isUrtext: true,
-        hasAudioSync: Boolean(midiFileName),
-        description:
-          formDescription.trim() ||
-          "Newly engraved edition prepared in Solstave Studio with clean page turns.",
-        editionNotes:
-          formEditionNotes.trim() ||
-          "Full printable PDF delivered after payment.",
-        previewChord: [261.63, 329.63, 392.0, 523.25],
-        relatedIds: [],
-        pdfFileName: pdfFileName || undefined,
-        midiFileName: midiFileName || undefined,
-      });
+    setSaving(true);
+    try {
+      if (editingScore) {
+        await updateScore(editingScore.id, {
+          title: formTitle.trim() || editingScore.title,
+          composer: formComposer.trim() || editingScore.composer,
+          arranger: formArranger.trim() || editingScore.arranger,
+          era: formEra.trim() || editingScore.era,
+          instrument: formInstrument,
+          difficulty: formDifficulty,
+          keySignature: formKey.trim() || editingScore.keySignature,
+          tempoBpm,
+          pages,
+          priceIdr,
+          description: formDescription.trim() || editingScore.description,
+          editionNotes: formEditionNotes.trim() || editingScore.editionNotes,
+        });
+      } else {
+        if (!formTitle.trim() || !formComposer.trim()) {
+          setSaveError("Score Title and Composer are required.");
+          setSaving(false);
+          return;
+        }
+        if (!pdfFile) {
+          setSaveError("Master PDF file is required to publish a new score.");
+          setSaving(false);
+          return;
+        }
+        await createScore({
+          title: formTitle.trim(),
+          composer: formComposer.trim(),
+          arranger: formArranger.trim(),
+          era: formEra.trim(),
+          instrument: formInstrument,
+          difficulty: formDifficulty,
+          keySignature: formKey.trim() || "C Major",
+          tempoBpm,
+          pages,
+          priceIdr,
+          description: formDescription.trim(),
+          editionNotes: formEditionNotes.trim(),
+          pdfFile,
+        });
+      }
+      setMode("list");
+      toast.success(editingScore ? "Score updated" : "Score published");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to save score";
+      setSaveError(msg);
+      toast.error(msg);
+    } finally {
+      setSaving(false);
     }
-    setMode("list");
+  }
+
+  const canDraftWithAi = formTitle.trim().length > 0 && formComposer.trim().length > 0;
+
+  async function handleDraftWithAi() {
+    if (!canDraftWithAi) {
+      setAiError("Enter Score Title and Composer first to generate description and commentary.");
+      return;
+    }
+
+    const parsedTempo = parseInt(formBpm, 10);
+    const parsedPages = parseInt(formPages, 10);
+
+    setAiDrafting(true);
+    setAiError(null);
+    try {
+      const res = await apiFetch("/api/admin/ai/draft-score", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: formTitle.trim(),
+          composer: formComposer.trim(),
+          ...(formArranger.trim() ? { arranger: formArranger.trim() } : {}),
+          ...(formEra.trim() ? { era: formEra.trim() } : {}),
+          instrument: formInstrument,
+          difficulty: formDifficulty,
+          ...(formKey.trim() ? { keySignature: formKey.trim() } : {}),
+          ...(!Number.isNaN(parsedTempo) && parsedTempo >= 20 && parsedTempo <= 320
+            ? { tempoBpm: parsedTempo }
+            : {}),
+          ...(!Number.isNaN(parsedPages) && parsedPages >= 1 && parsedPages <= 500
+            ? { pages: parsedPages }
+            : {}),
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(await readApiError(res, "AI drafting failed"));
+      }
+      const data = (await res.json()) as { description: string; editionNotes: string };
+      setPreviousAiCopy({
+        description: formDescription,
+        editionNotes: formEditionNotes,
+      });
+      setFormDescription(data.description);
+      setFormEditionNotes(data.editionNotes);
+      toast.success("AI description & commentary inserted");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "AI drafting failed";
+      setAiError(msg);
+      toast.error(msg);
+    } finally {
+      setAiDrafting(false);
+    }
+  }
+
+  function handleUndoAiDraft() {
+    if (!previousAiCopy) return;
+    setFormDescription(previousAiCopy.description);
+    setFormEditionNotes(previousAiCopy.editionNotes);
+    setPreviousAiCopy(null);
+    toast.info("Restored previous description & commentary");
   }
 
   const livePreviewScore: ScoreEdition = {
@@ -227,48 +300,35 @@ export function CmsScoresView() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setMode("list")}>
+            <Button type="button" variant="outline" size="sm" onClick={() => setMode("list")} disabled={saving}>
               Discard
             </Button>
-            <Button type="submit" size="sm">
-              {editingScore ? "Save Changes" : "Publish Score"}
+            <Button type="submit" size="sm" disabled={saving}>
+              {saving ? "Saving..." : editingScore ? "Save Changes" : "Publish Score"}
             </Button>
           </div>
         </div>
+        {saveError && (
+          <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {saveError}
+          </p>
+        )}
 
         {/* Asymmetric Two-Column Editor (Shopify / Medusa / Payload pattern) */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Primary Column (8 cols) */}
           <div className="space-y-6 lg:col-span-8">
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
-                <div>
-                  <CardTitle className="text-base">General Details</CardTitle>
-                  <CardDescription className="text-xs">
-                    Basic score details and notes
-                  </CardDescription>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setFormDescription(
-                      "Cleanly formatted edition with comfortable page turns, clear fingering suggestions, and readable staff spacing."
-                    );
-                    setFormEditionNotes(
-                      "Includes notes on phrasing, pedaling, and fingering choices."
-                    );
-                  }}
-                >
-                  <FileEdit className="h-3.5 w-3.5" />
-                  <span>Write with AI</span>
-                </Button>
+              <CardHeader className="pb-4">
+                <CardTitle className="text-base">General Details</CardTitle>
+                <CardDescription className="text-xs">
+                  Enter score metadata manually, then optionally draft editorial copy with AI
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="ed-title" className="text-xs">
-                    Score Title
+                    Score Title <span className="text-destructive" aria-hidden="true">*</span>
                   </Label>
                   <Input
                     id="ed-title"
@@ -281,7 +341,7 @@ export function CmsScoresView() {
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="ed-composer" className="text-xs">
-                      Composer
+                      Composer <span className="text-destructive" aria-hidden="true">*</span>
                     </Label>
                     <Input
                       id="ed-composer"
@@ -293,7 +353,7 @@ export function CmsScoresView() {
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="ed-arranger" className="text-xs">
-                      Arranger / Edition
+                      Arranger / Edition <span className="text-muted-foreground font-normal">(optional)</span>
                     </Label>
                     <Input
                       id="ed-arranger"
@@ -312,6 +372,53 @@ export function CmsScoresView() {
                     />
                   </div>
                 </div>
+                <Separator />
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">Editorial Copy</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      AI generates only Storefront Description and Critical Edition Commentary using
+                      the metadata you enter.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {previousAiCopy && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleUndoAiDraft}
+                        disabled={aiDrafting}
+                      >
+                        <Undo2 className="h-3.5 w-3.5" />
+                        <span>Undo AI draft</span>
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!canDraftWithAi || aiDrafting}
+                      onClick={handleDraftWithAi}
+                    >
+                      <FileEdit className="h-3.5 w-3.5" />
+                      <span>{aiDrafting ? "Drafting..." : "Write with AI"}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {!canDraftWithAi && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Enter Score Title and Composer first to enable Write with AI.
+                  </p>
+                )}
+                {aiError && (
+                  <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    {aiError}
+                  </p>
+                )}
+
                 <div className="space-y-1.5">
                   <Label htmlFor="ed-desc" className="text-xs">
                     Storefront Description
@@ -434,9 +541,9 @@ export function CmsScoresView() {
 
             <Card>
               <CardHeader className="pb-4">
-                <CardTitle className="text-base">Digital Score & Media Assets</CardTitle>
+                <CardTitle className="text-base">Digital Score PDF Asset</CardTitle>
                 <CardDescription className="text-xs">
-                  Upload the printable PDF score and MIDI file for audio preview
+                  Upload the printable master PDF score stored privately for paid delivery
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -449,6 +556,7 @@ export function CmsScoresView() {
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (file) {
+                      setPdfFile(file);
                       setPdfFileName(file.name);
                       setPdfFileSize(formatBytes(file.size));
                     }
@@ -473,6 +581,7 @@ export function CmsScoresView() {
                         variant="ghost"
                         size="icon"
                         onClick={() => {
+                          setPdfFile(null);
                           setPdfFileName("");
                           setPdfFileSize("");
                         }}
@@ -490,60 +599,6 @@ export function CmsScoresView() {
                     >
                       <Upload className="h-3.5 w-3.5" />
                       <span>{pdfFileName ? "Replace PDF" : "Upload PDF"}</span>
-                    </Button>
-                  </div>
-                </div>
-
-                {/* MIDI Upload */}
-                <input
-                  ref={midiInputRef}
-                  type="file"
-                  accept=".mid,.midi,audio/midi,audio/x-midi"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      setMidiFileName(file.name);
-                      setMidiFileSize(formatBytes(file.size));
-                    }
-                  }}
-                />
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted p-4">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <FileAudio className="h-4 w-4 shrink-0 text-primary" />
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-foreground">
-                        {midiFileName ? `${midiFileName}${midiFileSize ? ` (${midiFileSize})` : ""}` : "No MIDI file uploaded"}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        Drives tempo, transpose, and measure playback in the score viewer
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {midiFileName && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => {
-                          setMidiFileName("");
-                          setMidiFileSize("");
-                        }}
-                        aria-label="Remove MIDI"
-                        className="h-8 w-8 text-muted-foreground"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => midiInputRef.current?.click()}
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>{midiFileName ? "Replace MIDI" : "Upload MIDI"}</span>
                     </Button>
                   </div>
                 </div>
@@ -631,7 +686,57 @@ export function CmsScoresView() {
       </div>
 
       <Card className="overflow-hidden">
-        <Table>
+        <div className="divide-y divide-border md:hidden">
+          {filtered.map((s) => (
+            <div key={s.id} className="space-y-2 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-primary tabular-nums">{s.catalogNo}</p>
+                  <p className="truncate text-xs font-semibold text-foreground">{s.title}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {s.composer} · {s.instrument} ({s.difficulty})
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs font-semibold text-foreground tabular-nums">
+                  {formatIdr(s.priceIdr)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                  <span>{s.keySignature}</span>
+                  <span>·</span>
+                  <span>{s.pages}p</span>
+                  <Badge variant="secondary" className="text-[10px] font-normal">
+                    <CheckCircle2 className="mr-1 h-2.5 w-2.5 text-primary" />
+                    PDF
+                  </Badge>
+                </div>
+                <div className="inline-flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => openEdit(s)}
+                    aria-label={`Edit ${s.title}`}
+                    className="h-8 w-8"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => deleteScore(s.id)}
+                    aria-label={`Delete ${s.title}`}
+                    className="h-8 w-8 text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="hidden md:block">
+          <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Catalog</TableHead>
@@ -668,9 +773,6 @@ export function CmsScoresView() {
                       <CheckCircle2 className="mr-1 h-3 w-3 text-primary" />
                       PDF
                     </Badge>
-                    <Badge variant="outline" className="text-[11px] font-normal">
-                      MIDI
-                    </Badge>
                   </div>
                 </TableCell>
                 <TableCell className="text-right">
@@ -699,6 +801,7 @@ export function CmsScoresView() {
             ))}
           </TableBody>
         </Table>
+        </div>
       </Card>
     </div>
   );

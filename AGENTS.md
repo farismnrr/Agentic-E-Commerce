@@ -26,7 +26,25 @@ This repository houses **Solstave**, a **Digital Sheet Music E-Commerce & CMS** 
 3. **No Hardcoded Secrets**:
    - All credentials, API keys, and tokens (`MARIMO_URL`, `MARIMO_TOKEN`, `MIDTRANS_*`, `PAYLOAD_SECRET`, `S3_*`, `RESEND_API_KEY`) **MUST** be read from `.env` and never committed to git.
 
-## 4. Operating & Workflow Rules
+## 4. Backend Engineering, Security & Standards
+1. **Strict OWASP Security Compliance**:
+   - Every backend endpoint, auth flow, storage access, and external call **MUST** strictly comply with **OWASP Top 10**, **OWASP API Security Top 10 (2023)** (BOLA, Broken Authentication, BOPLA, Unrestricted Resource Consumption, BFLA, SSRF, Security Misconfiguration), and **OWASP ASVS**.
+   - Enforce strict server-side schema validation (e.g., Zod), parameterized queries, least-privilege RBAC and ownership checks on every object access, rate limiting on sensitive endpoints, SSRF host allow-listing, and zero stack-trace or secret leakage in responses or logs.
+2. **Clean Architecture + SOLID Principles (Backend)**:
+   - Organize backend modules with strict Clean Architecture boundaries:
+     - `domain/` — pure entities, value objects, domain errors, and port interfaces (zero framework/SDK imports)
+     - `application/` — use cases and orchestration depending only on domain ports
+     - `infrastructure/` — concrete adapters (PostgreSQL/Payload CMS, S3/MinIO, Midtrans, Voyage AI, SMTP/Resend, CLI/AI providers)
+     - `app/api/` — thin HTTP transport handlers delegating to use cases
+   - Adhere strictly to **SOLID** (Single Responsibility, Open/Closed, Liskov Substitution, Interface Segregation, Dependency Inversion).
+3. **RFC-Compliant HTTP Request/Response & Error Contracts**:
+   - Follow **RFC 9110** (HTTP Semantics) for all HTTP methods, headers, and status codes (`200`, `201`, `204`, `400`, `401`, `403`, `404`, `409`, `422`, `429`, `500`, `502`, `503`).
+   - Return **RFC 9457** (`application/problem+json`) Problem Details (`type`, `title`, `status`, `detail`, `instance`) for all API error responses.
+   - **No Silent Fallbacks (Fail-Fast)**: Never fabricate default/fallback values or swallow errors silently; return results as-is and propagate real errors explicitly.
+4. **Standards-First Research Before Implementation**:
+   - Before implementing any backend feature, security control, or protocol integration, always research current best practices and authoritative standards (**OWASP**, **RFC**, **ISO**, and official library/framework documentation) via `search_web` first.
+
+## 5. Operating & Workflow Rules
 1. **Strict Scope Confinement**:
    - Execute only what is requested. Do not make unprompted architectural detours or unrelated edits.
    - When requirements or design choices are ambiguous, ask the user using structured question tools rather than guessing.

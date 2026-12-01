@@ -13,6 +13,8 @@ services:
       WATCHPACK_POLLING: "true"
       CHOKIDAR_USEPOLLING: "true"
       AI_PLAN_AUTH_DIR: /data/ai-plans
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sheetmusic}:${POSTGRES_PASSWORD:-sheetmusic_dev_pass}@shared-postgres:5432/${POSTGRES_DB:-sheetmusic_db}
+      S3_ENDPOINT: http://minio:9000
     volumes:
       - .:/app
       - /app/node_modules
@@ -64,22 +66,8 @@ services:
       echo 'MinIO buckets initialized successfully.';
       "
 
-  mailpit:
-    image: axllent/mailpit:latest
-    container_name: sheetmusic_mailpit
-    restart: unless-stopped
-    ports:
-      - "1025:1025"
-      - "8025:8025"
-    environment:
-      MP_MAX_MESSAGES: 5000
-      MP_DATABASE: /data/mailpit.db
-    volumes:
-      - mailpit_data:/data
-
 volumes:
   minio_data:
-  mailpit_data:
   ai_plans_data:
 
 networks:

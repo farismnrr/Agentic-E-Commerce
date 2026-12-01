@@ -6,7 +6,7 @@ import { useStore } from "@/context/StoreContext";
 import { Button } from "@/components/ui/button";
 
 export function BentoCollections() {
-  const { collections, scores, activeCollection, setActiveCollection } = useStore();
+  const { collections, activeCollection, setActiveCollection } = useStore();
   const visibleCollections = collections.filter((c) => c.featuredOnHome);
 
   const handleSelect = (id: string) => {
@@ -35,7 +35,7 @@ export function BentoCollections() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {visibleCollections.map((col) => {
           const isSelected = activeCollection === col.id;
-          const count = scores.filter((s) => s.collection === col.id).length;
+          const count = col.scoreCount;
           return (
             <button
               key={col.id}
@@ -46,8 +46,10 @@ export function BentoCollections() {
               } ${isSelected ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}
             >
               <img
-                src={col.image}
+                src={col.imageUrl}
                 alt={col.title}
+                loading="lazy"
+                decoding="async"
                 className="h-52 w-full object-cover transition-transform duration-500 group-hover:scale-105"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent" />

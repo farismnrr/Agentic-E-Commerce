@@ -4,9 +4,11 @@ import React, { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { toast } from "sonner";
 import { useStore } from "@/context/StoreContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -17,17 +19,30 @@ function RegisterForm() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const isCheckoutRedirect = searchParams.get("checkout") === "1";
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim()) return;
-    register(name.trim(), email.trim());
-    if (isCheckoutRedirect) {
-      setIsCartOpen(true);
-      router.push("/");
-    } else {
-      router.push("/library");
+    if (!name.trim() || !email.trim() || !password) return;
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      await register(name.trim(), email.trim(), password);
+      toast.success("Account created successfully");
+      if (isCheckoutRedirect) {
+        setIsCartOpen(true);
+        router.push("/");
+      } else {
+        router.push("/library");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Registration failed.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -45,7 +60,7 @@ function RegisterForm() {
             Build your permanent sheet music library.
           </p>
           <p className="mt-1.5 text-sm text-white/80">
-            Register once to check out securely and download your editions anytime.
+            Register once to check out securely and download your PDFs anytime.
           </p>
         </div>
       </div>
@@ -62,33 +77,38 @@ function RegisterForm() {
           <Card>
             <CardHeader className="pb-4">
               <CardTitle className="text-xl font-semibold tracking-tight">
-                Create your Solstave account
+                Create Customer Account
               </CardTitle>
               <CardDescription className="text-xs">
                 {isCheckoutRedirect
-                  ? "Create a customer account to proceed with checkout."
-                  : "Save scores, manage orders, and access your purchased PDFs."}
+                  ? "Create an account to proceed to checkout and save your PDFs."
+                  : "Join Solstave to bookmark scores and keep your downloads synced."}
               </CardDescription>
             </CardHeader>
 
             <CardContent className="space-y-4">
-              <form onSubmit={handleSubmit} className="space-y-3">
+              {errorMsg && (
+                <div className="rounded-xl bg-destructive/10 p-3 text-xs text-destructive">
+                  {errorMsg}
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
                 <div className="space-y-1">
                   <Label htmlFor="reg-name" className="text-xs">
-                    Full Name
+                    Full Name <span className="text-destructive" aria-hidden="true">*</span>
                   </Label>
                   <Input
                     id="reg-name"
-                    type="text"
                     required
-                    placeholder="Clara Schumann"
+                    placeholder="Clara Pianist"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                   />
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="reg-email" className="text-xs">
-                    Email
+                    Email <span className="text-destructive" aria-hidden="true">*</span>
                   </Label>
                   <Input
                     id="reg-email"
@@ -101,20 +121,20 @@ function RegisterForm() {
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="reg-password" className="text-xs">
-                    Password
+                    Password (min 8 characters) <span className="text-destructive" aria-hidden="true">*</span>
                   </Label>
-                  <Input
+                  <PasswordInput
                     id="reg-password"
-                    type="password"
                     required
                     minLength={8}
-                    placeholder="Minimum 8 characters"
+                    autoComplete="new-password"
+                    placeholder="Create a strong password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
                 </div>
-                <Button type="submit" className="w-full">
-                  Create Account
+                <Button type="submit" className="w-full" disabled={submitting}>
+                  {submitting ? "Creating account..." : "Create Account"}
                 </Button>
               </form>
 
@@ -124,7 +144,7 @@ function RegisterForm() {
                   href={isCheckoutRedirect ? "/login?checkout=1" : "/login"}
                   className="font-semibold text-primary hover:underline"
                 >
-                  Sign in
+                  Sign In
                 </Link>
               </div>
             </CardContent>

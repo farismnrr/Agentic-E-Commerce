@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Pencil, Trash2, Search, ArrowLeft, Upload } from "lucide-react";
 import { useStore, type CollectionItem } from "@/context/StoreContext";
+import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,8 +43,6 @@ export function CollectionsView() {
     createCollection,
     updateCollection,
     deleteCollection,
-    toggleCollectionFeatured,
-    setCollectionScores,
   } = useStore();
 
   const [query, setQuery] = useState("");
@@ -57,6 +56,8 @@ export function CollectionsView() {
   const [featuredOnHome, setFeaturedOnHome] = useState(true);
   const [span, setSpan] = useState<"md:col-span-2" | "md:col-span-1">("md:col-span-1");
   const [selectedScoreIds, setSelectedScoreIds] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const objectUrlRef = useRef<string | null>(null);
 
@@ -92,10 +93,11 @@ export function CollectionsView() {
     setTitle(col.title);
     setSlug(col.slug);
     setSubtitle(col.subtitle);
-    setImage(col.image);
+    setImage(col.imageUrl);
     setFeaturedOnHome(col.featuredOnHome);
     setSpan(col.span);
-    setSelectedScoreIds(scores.filter((s) => s.collection === col.id).map((s) => s.id));
+    setSelectedScoreIds(col.scoreIds);
+    setSaveError(null);
     setMode("edit");
   };
 
@@ -105,8 +107,10 @@ export function CollectionsView() {
     );
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError(null);
+    setSaving(true);
     const finalSlug =
       slug.trim() ||
       title
@@ -115,29 +119,36 @@ export function CollectionsView() {
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/(^-|-$)/g, "");
 
-    if (editing) {
-      updateCollection({
-        ...editing,
-        title: title.trim() || editing.title,
-        slug: finalSlug || editing.slug,
-        subtitle: subtitle.trim() || editing.subtitle,
-        image,
-        featuredOnHome,
-        span,
-      });
-      setCollectionScores(editing.id, selectedScoreIds);
-    } else {
-      const newId = createCollection({
-        title: title.trim() || "New Collection",
-        slug: finalSlug || `collection-${Date.now()}`,
-        subtitle: subtitle.trim() || "Featured digital sheet music collection",
-        image,
-        featuredOnHome,
-        span,
-      });
-      setCollectionScores(newId, selectedScoreIds);
+    try {
+      if (editing) {
+        await updateCollection(editing.id, {
+          title: title.trim() || editing.title,
+          subtitle: subtitle.trim() || editing.subtitle,
+          imageUrl: image,
+          featuredOnHome,
+          span,
+          scoreIds: selectedScoreIds,
+        });
+      } else {
+        await createCollection({
+          title: title.trim() || "New Collection",
+          slug: finalSlug || `collection-${Date.now()}`,
+          subtitle: subtitle.trim() || "Featured digital sheet music collection",
+          imageUrl: image,
+          featuredOnHome,
+          span,
+          scoreIds: selectedScoreIds,
+        });
+      }
+      setMode("list");
+      toast.success(editing ? "Collection updated" : "Collection created");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to save collection";
+      setSaveError(msg);
+      toast.error(msg);
+    } finally {
+      setSaving(false);
     }
-    setMode("list");
   };
 
   if (mode === "edit") {
@@ -166,14 +177,19 @@ export function CollectionsView() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setMode("list")}>
+            <Button type="button" variant="outline" size="sm" onClick={() => setMode("list")} disabled={saving}>
               Discard
             </Button>
-            <Button type="submit" size="sm">
-              {editing ? "Save Collection" : "Create Collection"}
+            <Button type="submit" size="sm" disabled={saving}>
+              {saving ? "Saving..." : editing ? "Save Collection" : "Create Collection"}
             </Button>
           </div>
         </div>
+        {saveError && (
+          <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {saveError}
+          </p>
+        )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Primary Column */}
@@ -189,7 +205,7 @@ export function CollectionsView() {
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="col-title" className="text-xs">
-                      Collection Title
+                      Collection Title <span className="text-destructive" aria-hidden="true">*</span>
                     </Label>
                     <Input
                       id="col-title"
@@ -365,6 +381,8 @@ export function CollectionsView() {
                   <img
                     src={image}
                     alt={title || "Collection cover preview"}
+                    loading="lazy"
+                    decoding="async"
                     className="h-36 w-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
@@ -402,7 +420,66 @@ export function CollectionsView() {
       </div>
 
       <Card className="overflow-hidden">
-        <Table>
+        <div className="divide-y divide-border md:hidden">
+          {filtered.map((col) => {
+            const count = col.scoreIds.length;
+            return (
+              <div key={col.id} className="space-y-2.5 p-4">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={col.imageUrl}
+                    alt={col.title}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-foreground">{col.title}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">/{col.slug}</p>
+                  </div>
+                  <Badge variant="secondary" className="shrink-0 text-[11px] tabular-nums">
+                    {count} scores
+                  </Badge>
+                </div>
+                <p className="line-clamp-2 text-[11px] text-muted-foreground">{col.subtitle}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <Switch
+                      checked={col.featuredOnHome}
+                      onCheckedChange={() =>
+                        updateCollection(col.id, { featuredOnHome: !col.featuredOnHome })
+                      }
+                      aria-label={`Toggle homepage visibility for ${col.title}`}
+                    />
+                    <span>Homepage</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => openEdit(col)}
+                      aria-label={`Edit ${col.title}`}
+                      className="h-8 w-8"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => deleteCollection(col.id)}
+                      aria-label={`Delete ${col.title}`}
+                      className="h-8 w-8 text-destructive hover:text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="hidden md:block">
+          <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Collection</TableHead>
@@ -414,14 +491,16 @@ export function CollectionsView() {
           </TableHeader>
           <TableBody>
             {filtered.map((col) => {
-              const count = scores.filter((s) => s.collection === col.id).length;
+              const count = col.scoreIds.length;
               return (
                 <TableRow key={col.id}>
                   <TableCell>
                     <div className="flex items-center gap-3">
                       <img
-                        src={col.image}
+                        src={col.imageUrl}
                         alt={col.title}
+                        loading="lazy"
+                        decoding="async"
                         className="h-10 w-10 shrink-0 rounded-lg object-cover"
                       />
                       <div className="min-w-0">
@@ -441,7 +520,9 @@ export function CollectionsView() {
                   <TableCell>
                     <Switch
                       checked={col.featuredOnHome}
-                      onCheckedChange={() => toggleCollectionFeatured(col.id)}
+                      onCheckedChange={() =>
+                        updateCollection(col.id, { featuredOnHome: !col.featuredOnHome })
+                      }
                       aria-label={`Toggle homepage visibility for ${col.title}`}
                     />
                   </TableCell>
@@ -472,6 +553,7 @@ export function CollectionsView() {
             })}
           </TableBody>
         </Table>
+        </div>
       </Card>
     </div>
   );

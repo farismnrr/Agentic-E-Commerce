@@ -2,8 +2,9 @@
 
 import React, { useMemo, useState } from "react";
 import { Search, CheckCircle2, RotateCcw, Ban, Send } from "lucide-react";
-import { useStore, type MockOrder, type OrderStatus } from "@/context/StoreContext";
-import { formatIdr, LICENSE_MULTIPLIERS } from "@/data/mock-scores";
+import { toast } from "sonner";
+import { useStore, type OrderRecord, type OrderStatus } from "@/context/StoreContext";
+import { formatIdr } from "@/data/scores";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -30,7 +31,31 @@ export function OrdersView() {
   const { orders, updateOrderStatus } = useStore();
   const [statusFilter, setStatusFilter] = useState<"All" | OrderStatus>("All");
   const [query, setQuery] = useState("");
-  const [selectedOrder, setSelectedOrder] = useState<MockOrder | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
+  const [acting, setActing] = useState(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleOrderAction = async (
+    orderId: string,
+    action: "settle" | "refund" | "expire" | "resend_email",
+    successMsg: string
+  ) => {
+    setActing(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      await updateOrderStatus(orderId, action);
+      setActionMessage(successMsg);
+      toast.success(successMsg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Order action failed";
+      setActionError(msg);
+      toast.error(msg);
+    } finally {
+      setActing(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -81,7 +106,35 @@ export function OrdersView() {
       </div>
 
       <Card className="overflow-hidden">
-        <Table>
+        <div className="divide-y divide-border md:hidden">
+          {filtered.map((order) => (
+            <button
+              key={order.id}
+              type="button"
+              onClick={() => setSelectedOrder(order)}
+              className="w-full space-y-2 p-4 text-left transition-colors hover:bg-muted/50 cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-primary tabular-nums">{order.id}</span>
+                <Badge variant={badgeVariant(order.status)} className="text-[11px]">
+                  {order.status}
+                </Badge>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-foreground">{order.customerName}</p>
+                <p className="truncate text-[11px] text-muted-foreground">{order.customerEmail}</p>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="tabular-nums">{order.date} · {order.paymentMethod}</span>
+                <span className="text-xs font-semibold text-foreground tabular-nums">
+                  {formatIdr(order.totalIdr)}
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+        <div className="hidden md:block">
+          <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Order</TableHead>
@@ -110,7 +163,7 @@ export function OrdersView() {
                   <p className="text-xs font-medium text-foreground">{order.customerName}</p>
                   <p className="text-[11px] text-muted-foreground">{order.customerEmail}</p>
                 </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{order.method}</TableCell>
+                <TableCell className="text-xs text-muted-foreground">{order.paymentMethod}</TableCell>
                 <TableCell className="text-xs font-semibold tabular-nums">
                   {formatIdr(order.totalIdr)}
                 </TableCell>
@@ -128,6 +181,7 @@ export function OrdersView() {
             ))}
           </TableBody>
         </Table>
+        </div>
       </Card>
 
       {/* Order Detail Inspection Sheet */}
@@ -143,7 +197,7 @@ export function OrdersView() {
                   <Badge variant={badgeVariant(liveSelected.status)}>{liveSelected.status}</Badge>
                 </div>
                 <SheetDescription className="text-xs">
-                  Transaction: {liveSelected.midtransTxId} ({liveSelected.method})
+                  Transaction: {liveSelected.midtransTxId} ({liveSelected.paymentMethod})
                 </SheetDescription>
               </SheetHeader>
 
@@ -166,7 +220,7 @@ export function OrdersView() {
                       <div className="min-w-0 pr-2">
                         <p className="truncate font-semibold text-foreground">{item.title}</p>
                         <p className="text-[11px] text-muted-foreground">
-                          {item.catalogNo}, {LICENSE_MULTIPLIERS[item.license].label}
+                          {item.catalogNo} · Digital PDF
                         </p>
                       </div>
                       <span className="shrink-0 font-semibold tabular-nums">
@@ -185,11 +239,28 @@ export function OrdersView() {
 
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-foreground">Order Actions</p>
+                  {actionMessage && (
+                    <p className="rounded-md bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-400">
+                      {actionMessage}
+                    </p>
+                  )}
+                  {actionError && (
+                    <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                      {actionError}
+                    </p>
+                  )}
                   <div className="grid grid-cols-1 gap-2">
                     {liveSelected.status !== "Settled" && (
                       <Button
                         size="sm"
-                        onClick={() => updateOrderStatus(liveSelected.id, "Settled")}
+                        disabled={acting}
+                        onClick={() =>
+                          handleOrderAction(
+                            liveSelected.id,
+                            "settle",
+                            "Order marked as settled and PDF entitlement granted."
+                          )
+                        }
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>Mark as Paid & Deliver PDF</span>
@@ -199,8 +270,13 @@ export function OrdersView() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={acting}
                         onClick={() =>
-                          alert(`Download link re-sent to ${liveSelected.customerEmail}`)
+                          handleOrderAction(
+                            liveSelected.id,
+                            "resend_email",
+                            `Download link re-sent to ${liveSelected.customerEmail}`
+                          )
                         }
                       >
                         <Send className="h-3.5 w-3.5" />
@@ -211,7 +287,14 @@ export function OrdersView() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => updateOrderStatus(liveSelected.id, "Refunded")}
+                        disabled={acting}
+                        onClick={() =>
+                          handleOrderAction(
+                            liveSelected.id,
+                            "refund",
+                            "Order refunded and PDF access revoked."
+                          )
+                        }
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                         <span>Issue Refund & Revoke Access</span>
@@ -221,7 +304,14 @@ export function OrdersView() {
                       <Button
                         variant="destructive"
                         size="sm"
-                        onClick={() => updateOrderStatus(liveSelected.id, "Expired")}
+                        disabled={acting}
+                        onClick={() =>
+                          handleOrderAction(
+                            liveSelected.id,
+                            "expire",
+                            "Pending order marked as expired."
+                          )
+                        }
                       >
                         <Ban className="h-3.5 w-3.5" />
                         <span>Expire Pending Order</span>

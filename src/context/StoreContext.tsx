@@ -1,12 +1,20 @@
 "use client";
 
-import React, { createContext, useContext, useState, useRef, useEffect, useCallback, useMemo } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { toast } from "sonner";
+import { apiFetch, readApiError } from "@/lib/api-client";
 import {
-  MOCK_SCORES,
-  type ScoreEdition,
+  type Difficulty,
   type LicenseTier,
-  LICENSE_MULTIPLIERS,
-} from "@/data/mock-scores";
+  type ScoreEdition,
+} from "@/data/scores";
 
 export interface CartItem {
   score: ScoreEdition;
@@ -14,7 +22,8 @@ export interface CartItem {
   quantity: number;
 }
 
-export interface MockUser {
+export interface AuthUserDTO {
+  id: string;
   name: string;
   email: string;
   role: "customer" | "admin";
@@ -22,36 +31,56 @@ export interface MockUser {
 
 export type OrderStatus = "Settled" | "Pending" | "Refunded" | "Expired";
 
-export interface MockOrder {
+export interface OrderRecord {
   id: string;
+  userId: string;
   date: string;
   customerName: string;
   customerEmail: string;
-  items: { title: string; catalogNo: string; license: LicenseTier; priceIdr: number }[];
+  items: {
+    scoreId: string;
+    title: string;
+    catalogNo: string;
+    license: LicenseTier;
+    priceIdr: number;
+  }[];
   totalIdr: number;
-  method: string;
-  midtransTxId: string;
+  discountIdr: number;
+  couponCode: string | null;
+  paymentMethod: string;
+  midtransTxId: string | null;
+  snapToken?: string | null;
+  redirectUrl?: string | null;
   status: OrderStatus;
 }
 
-export interface MockCoupon {
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  traces?: { tool: string; summary: string }[];
+  scores?: ScoreEdition[];
+}
+
+export interface CouponRecord {
   id: string;
   code: string;
   discountPercent: number;
-  usageCount: number;
   active: boolean;
+  usageCount: number;
   description: string;
 }
 
 export interface StoreSettings {
   storeName: string;
   supportEmail: string;
+  signedUrlMinutes: number;
+  requireAccountCheckout: boolean;
   midtransProduction: boolean;
   midtransMerchantId: string;
-  signedUrlMinutes: number;
-  personalMultiplier: number;
-  performanceMultiplier: number;
-  ensembleMultiplier: number;
+  channels: { qris: boolean; bca: boolean; gopay: boolean; card: boolean };
+  activeAiProvider: string | null;
+  activeAiModel: string | null;
 }
 
 export interface CollectionItem {
@@ -59,513 +88,611 @@ export interface CollectionItem {
   title: string;
   slug: string;
   subtitle: string;
-  image: string;
+  imageUrl: string;
   featuredOnHome: boolean;
   span: "md:col-span-2" | "md:col-span-1";
+  scoreIds: string[];
+  scoreCount: number;
 }
 
-const INITIAL_COLLECTIONS: CollectionItem[] = [
-  {
-    id: "conservatory-piano",
-    title: "Conservatory Piano",
-    slug: "conservatory-piano",
-    subtitle: "Debussy, Chopin, and Bach Urtext scores with editorial fingering",
-    image: "/images/cover-piano-nocturne.webp",
-    featuredOnHome: true,
-    span: "md:col-span-2",
-  },
-  {
-    id: "chamber-strings",
-    title: "Chamber & Strings",
-    slug: "chamber-strings",
-    subtitle: "Full scores and parts for quartet, violin, and guitar",
-    image: "/images/cover-string-quartet.webp",
-    featuredOnHome: true,
-    span: "md:col-span-1",
-  },
-  {
-    id: "contemporary-jazz",
-    title: "Contemporary Jazz",
-    slug: "contemporary-jazz",
-    subtitle: "Rootless voicings and bar-synced transcriptions",
-    image: "/images/cover-jazz-ensemble.webp",
-    featuredOnHome: true,
-    span: "md:col-span-1",
-  },
-  {
-    id: "indonesian-heritage",
-    title: "Indonesian Heritage",
-    slug: "indonesian-heritage",
-    subtitle: "Concert piano arrangements of classic Indonesian melodies",
-    image: "/images/cover-classical-guitar.webp",
-    featuredOnHome: true,
-    span: "md:col-span-2",
-  },
-];
+export interface CreateScoreFormPayload {
+  title: string;
+  composer: string;
+  arranger: string;
+  era: string;
+  instrument: string;
+  difficulty: Difficulty;
+  keySignature: string;
+  tempoBpm: number;
+  pages: number;
+  priceIdr: number;
+  description: string;
+  editionNotes: string;
+  pdfFile: File;
+}
 
-const INITIAL_ORDERS: MockOrder[] = [
-  {
-    id: "SL-2026-8824",
-    date: "2026-12-01",
-    customerName: "Clara Pianist",
-    customerEmail: "pianist@solstave.com",
-    items: [
-      {
-        title: MOCK_SCORES[1].title,
-        catalogNo: MOCK_SCORES[1].catalogNo,
-        license: "personal",
-        priceIdr: MOCK_SCORES[1].priceIdr,
-      },
-    ],
-    totalIdr: MOCK_SCORES[1].priceIdr,
-    method: "QRIS",
-    midtransTxId: "MT-9482-AA10",
-    status: "Settled",
-  },
-  {
-    id: "SL-2026-8819",
-    date: "2026-11-30",
-    customerName: "Jakarta Chamber Collective",
-    customerEmail: "ensemble@conservatory.id",
-    items: [
-      {
-        title: MOCK_SCORES[2].title,
-        catalogNo: MOCK_SCORES[2].catalogNo,
-        license: "ensemble",
-        priceIdr: Math.round(MOCK_SCORES[2].priceIdr * 3.5),
-      },
-    ],
-    totalIdr: Math.round(MOCK_SCORES[2].priceIdr * 3.5),
-    method: "BCA Virtual Account",
-    midtransTxId: "MT-9471-BC88",
-    status: "Settled",
-  },
-  {
-    id: "SL-2026-8815",
-    date: "2026-11-29",
-    customerName: "Budi Santoso",
-    customerEmail: "budi.piano@gmail.com",
-    items: [
-      {
-        title: MOCK_SCORES[4].title,
-        catalogNo: MOCK_SCORES[4].catalogNo,
-        license: "performance",
-        priceIdr: Math.round(MOCK_SCORES[4].priceIdr * 2.2),
-      },
-    ],
-    totalIdr: Math.round(MOCK_SCORES[4].priceIdr * 2.2),
-    method: "GoPay",
-    midtransTxId: "MT-9460-GP19",
-    status: "Pending",
-  },
-  {
-    id: "SL-2026-8808",
-    date: "2026-11-27",
-    customerName: "Nadia Strings",
-    customerEmail: "nadia.violin@outlook.com",
-    items: [
-      {
-        title: MOCK_SCORES[6].title,
-        catalogNo: MOCK_SCORES[6].catalogNo,
-        license: "personal",
-        priceIdr: MOCK_SCORES[6].priceIdr,
-      },
-      {
-        title: MOCK_SCORES[3].title,
-        catalogNo: MOCK_SCORES[3].catalogNo,
-        license: "personal",
-        priceIdr: MOCK_SCORES[3].priceIdr,
-      },
-    ],
-    totalIdr: MOCK_SCORES[6].priceIdr + MOCK_SCORES[3].priceIdr,
-    method: "Credit Card",
-    midtransTxId: "MT-9442-CC04",
-    status: "Settled",
-  },
-  {
-    id: "SL-2026-8799",
-    date: "2026-11-25",
-    customerName: "Rama Pratama",
-    customerEmail: "rama.g@yahoo.com",
-    items: [
-      {
-        title: MOCK_SCORES[5].title,
-        catalogNo: MOCK_SCORES[5].catalogNo,
-        license: "personal",
-        priceIdr: MOCK_SCORES[5].priceIdr,
-      },
-    ],
-    totalIdr: MOCK_SCORES[5].priceIdr,
-    method: "BCA Virtual Account",
-    midtransTxId: "MT-9410-BC11",
-    status: "Refunded",
-  },
-];
+interface ApiScoreDTO {
+  id: string;
+  catalogNo: string;
+  title: string;
+  composer: string;
+  arranger: string;
+  era: string;
+  instrument: string;
+  difficulty: Difficulty;
+  keySignature: string;
+  tempoBpm: number;
+  pages: number;
+  priceIdr: number;
+  isFree: boolean;
+  description: string;
+  editionNotes: string;
+  previewImageUrl: string;
+  collectionIds: string[];
+}
 
-const INITIAL_COUPONS: MockCoupon[] = [
-  {
-    id: "c1",
-    code: "RECITAL15",
-    discountPercent: 15,
-    usageCount: 34,
-    active: true,
-    description: "15% off Recital & Concert license upgrades",
-  },
-  {
-    id: "c2",
-    code: "CONSERVATORY20",
-    discountPercent: 20,
-    usageCount: 19,
-    active: true,
-    description: "20% student & conservatory discount",
-  },
-];
+function toScoreEdition(dto: ApiScoreDTO): ScoreEdition {
+  return {
+    id: dto.id,
+    catalogNo: dto.catalogNo,
+    title: dto.title,
+    composer: dto.composer,
+    arranger: dto.arranger,
+    era: dto.era,
+    instrument: dto.instrument,
+    collection: dto.collectionIds[0] ?? "anime-piano",
+    collectionIds: dto.collectionIds,
+    difficulty: dto.difficulty,
+    grade: "",
+    keySignature: dto.keySignature,
+    tempoBpm: dto.tempoBpm,
+    pages: dto.pages,
+    priceIdr: dto.priceIdr,
+    isFree: dto.isFree,
+    previewImageUrl: dto.previewImageUrl,
+    isUrtext: false,
+    description: dto.description,
+    editionNotes: dto.editionNotes,
+    relatedIds: [],
+  };
+}
 
-const INITIAL_SETTINGS: StoreSettings = {
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  return readApiError(res, fallback);
+}
+
+const DEFAULT_SETTINGS: StoreSettings = {
   storeName: "Solstave Digital Sheet Music",
   supportEmail: "editions@solstave.com",
-  midtransProduction: false,
-  midtransMerchantId: "G849201944",
   signedUrlMinutes: 15,
-  personalMultiplier: 1,
-  performanceMultiplier: 2.2,
-  ensembleMultiplier: 3.5,
+  requireAccountCheckout: true,
+  midtransProduction: false,
+  midtransMerchantId: "",
+  channels: { qris: true, bca: true, gopay: true, card: true },
+  activeAiProvider: null,
+  activeAiModel: null,
 };
 
 interface StoreContextValue {
-  // Catalog CRUD
   scores: ScoreEdition[];
-  createScore: (score: ScoreEdition) => void;
-  updateScore: (score: ScoreEdition) => void;
-  deleteScore: (id: string) => void;
-  // Auth
-  user: MockUser | null;
-  login: (email: string, role?: "customer" | "admin", name?: string) => void;
-  register: (name: string, email: string) => void;
-  logout: () => void;
-  // Library & Bookmarks
+  loadingCatalog: boolean;
+  refreshCatalog: (semanticQuery?: string) => Promise<void>;
+  createScore: (payload: CreateScoreFormPayload) => Promise<void>;
+  updateScore: (id: string, patch: Partial<ScoreEdition>) => Promise<void>;
+  deleteScore: (id: string) => Promise<void>;
+  user: AuthUserDTO | null;
+  authLoading: boolean;
+  login: (email: string, password: string) => Promise<AuthUserDTO>;
+  register: (name: string, email: string, password: string) => Promise<AuthUserDTO>;
+  logout: () => Promise<void>;
   savedScoreIds: string[];
-  toggleSaveScore: (scoreId: string) => void;
+  toggleSaveScore: (scoreId: string) => Promise<void>;
   ownedScoreIds: string[];
-  // ERP Orders, Coupons & Settings
-  orders: MockOrder[];
-  completeOrder: (method: string) => MockOrder;
-  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  coupons: MockCoupon[];
-  createCoupon: (coupon: Omit<MockCoupon, "id" | "usageCount">) => void;
-  toggleCoupon: (id: string) => void;
-  deleteCoupon: (id: string) => void;
+  orders: OrderRecord[];
+  refreshLibrary: () => Promise<void>;
+  refreshAdminData: () => Promise<void>;
+  checkout: (couponCode?: string) => Promise<{
+    orderId: string;
+    status: OrderStatus;
+    totalIdr: number;
+    snapToken: string | null;
+    redirectUrl: string | null;
+  }>;
+  updateOrderStatus: (
+    orderId: string,
+    action: "settle" | "refund" | "expire" | "resend_email"
+  ) => Promise<void>;
+  coupons: CouponRecord[];
+  createCoupon: (coupon: {
+    code: string;
+    discountPercent: number;
+    description: string;
+  }) => Promise<void>;
+  toggleCoupon: (id: string, nextActive: boolean) => Promise<void>;
+  deleteCoupon: (id: string) => Promise<void>;
   storeSettings: StoreSettings;
-  updateStoreSettings: (next: Partial<StoreSettings>) => void;
+  updateStoreSettings: (patch: Partial<StoreSettings>) => Promise<void>;
   collections: CollectionItem[];
-  createCollection: (col: Omit<CollectionItem, "id">) => string;
-  updateCollection: (col: CollectionItem) => void;
-  deleteCollection: (id: string) => void;
-  toggleCollectionFeatured: (id: string) => void;
-  setCollectionScores: (collectionId: string, scoreIds: string[]) => void;
-  // Cart
+  createCollection: (col: {
+    title: string;
+    slug?: string;
+    subtitle: string;
+    imageUrl: string;
+    featuredOnHome: boolean;
+    span: "md:col-span-2" | "md:col-span-1";
+    scoreIds: string[];
+  }) => Promise<void>;
+  updateCollection: (
+    id: string,
+    patch: {
+      title?: string;
+      subtitle?: string;
+      imageUrl?: string;
+      featuredOnHome?: boolean;
+      span?: "md:col-span-2" | "md:col-span-1";
+      scoreIds?: string[];
+    }
+  ) => Promise<void>;
+  deleteCollection: (id: string) => Promise<void>;
   cart: CartItem[];
   cartCount: number;
   cartSubtotal: number;
-  addToCart: (score: ScoreEdition, license?: LicenseTier) => void;
-  removeFromCart: (scoreId: string, license: LicenseTier) => void;
+  addToCart: (score: ScoreEdition) => void;
+  removeFromCart: (scoreId: string) => void;
   clearCart: () => void;
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
   isAiOpen: boolean;
   setIsAiOpen: (open: boolean) => void;
-  selectedScore: ScoreEdition | null;
-  setSelectedScore: (score: ScoreEdition | null) => void;
-  // Filters
+  pendingAiPrompt: string | null;
+  setPendingAiPrompt: (prompt: string | null) => void;
+  openAiWithPrompt: (prompt: string) => void;
+  aiMessages: ChatMessage[];
+  setAiMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   activeInstrument: string;
   setActiveInstrument: (instrument: string) => void;
   activeDifficulty: string;
   setActiveDifficulty: (difficulty: string) => void;
   activeCollection: string;
   setActiveCollection: (collection: string) => void;
+  activePriceType: "all" | "free" | "paid";
+  setActivePriceType: (type: "all" | "free" | "paid") => void;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
-  // Audio companion
-  playingScore: ScoreEdition | null;
-  isPlaying: boolean;
-  playProgress: number;
-  togglePlayScore: (score: ScoreEdition) => void;
-  stopAudio: () => void;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [scores, setScores] = useState<ScoreEdition[]>(MOCK_SCORES);
-  const [user, setUser] = useState<MockUser | null>(null);
-  const [savedScoreIds, setSavedScoreIds] = useState<string[]>(["clair-de-lune", "waltz-for-debby"]);
-  const [ownedScoreIds, setOwnedScoreIds] = useState<string[]>([
-    "chopin-nocturne-op9-2",
-    "clair-de-lune",
-    "autumn-nocturne-violin",
-  ]);
-  const [orders, setOrders] = useState<MockOrder[]>(INITIAL_ORDERS);
-  const [coupons, setCoupons] = useState<MockCoupon[]>(INITIAL_COUPONS);
-  const [storeSettings, setStoreSettings] = useState<StoreSettings>(INITIAL_SETTINGS);
-  const [collections, setCollections] = useState<CollectionItem[]>(INITIAL_COLLECTIONS);
+  const [scores, setScores] = useState<ScoreEdition[]>([]);
+  const [collections, setCollections] = useState<CollectionItem[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
 
-  const [cart, setCart] = useState<CartItem[]>([
-    { score: MOCK_SCORES[0], license: "personal", quantity: 1 },
-  ]);
+  const [user, setUser] = useState<AuthUserDTO | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [savedScoreIds, setSavedScoreIds] = useState<string[]>([]);
+  const [ownedScoreIds, setOwnedScoreIds] = useState<string[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [coupons, setCoupons] = useState<CouponRecord[]>([]);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
+
+  const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isAiOpen, setIsAiOpen] = useState(false);
-  const [selectedScore, setSelectedScore] = useState<ScoreEdition | null>(null);
+  const [pendingAiPrompt, setPendingAiPrompt] = useState<string | null>(null);
+  const [aiMessages, setAiMessages] = useState<ChatMessage[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      text: "Hi! I'm the **Solstave Music Assistant**. Tell me your instrument, skill level, mood, or budget—or ask me to add a score directly to your cart.",
+    },
+  ]);
 
   const [activeInstrument, setActiveInstrument] = useState("All");
   const [activeDifficulty, setActiveDifficulty] = useState("All");
   const [activeCollection, setActiveCollection] = useState("All");
+  const [activePriceType, setActivePriceType] = useState<"all" | "free" | "paid">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [playingScore, setPlayingScore] = useState<ScoreEdition | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [playProgress, setPlayProgress] = useState(0);
-  const playProgressRef = useRef(0);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const login = useCallback((email: string, role: "customer" | "admin" = "customer", name?: string) => {
-    const derivedName = name || email.split("@")[0].replace(/[._-]/g, " ");
-    setUser({
-      name: derivedName.charAt(0).toUpperCase() + derivedName.slice(1),
-      email,
-      role,
-    });
-  }, []);
-
-  const register = useCallback((name: string, email: string) => {
-    setUser({ name, email, role: "customer" });
-  }, []);
-
-  const logout = useCallback(() => {
-    setUser(null);
-  }, []);
-
-  const toggleSaveScore = useCallback((scoreId: string) => {
-    setSavedScoreIds((prev) =>
-      prev.includes(scoreId) ? prev.filter((id) => id !== scoreId) : [...prev, scoreId]
-    );
-  }, []);
-
-  const createScore = useCallback((score: ScoreEdition) => {
-    setScores((prev) => [score, ...prev]);
-  }, []);
-
-  const updateScore = useCallback((updated: ScoreEdition) => {
-    setScores((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-  }, []);
-
-  const deleteScore = useCallback((id: string) => {
-    setScores((prev) => prev.filter((s) => s.id !== id));
-  }, []);
-
-  const updateOrderStatus = useCallback((orderId: string, status: OrderStatus) => {
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
-  }, []);
-
-  const createCoupon = useCallback((coupon: Omit<MockCoupon, "id" | "usageCount">) => {
-    setCoupons((prev) => [
-      { ...coupon, id: `c-${Date.now()}`, usageCount: 0 },
-      ...prev,
+  const refreshCatalog = useCallback(async (semanticQuery?: string) => {
+    const url = semanticQuery
+      ? `/api/scores?q=${encodeURIComponent(semanticQuery)}&semantic=true`
+      : "/api/scores";
+    const [scoresRes, colsRes] = await Promise.all([
+      apiFetch(url, { cache: "no-store" }),
+      apiFetch("/api/collections", { cache: "no-store" }),
     ]);
+    if (scoresRes.ok) {
+      const data = (await scoresRes.json()) as { scores: ApiScoreDTO[] };
+      setScores(data.scores.map(toScoreEdition));
+    }
+    if (colsRes.ok) {
+      const data = (await colsRes.json()) as { collections: CollectionItem[] };
+      setCollections(data.collections);
+    }
+    setLoadingCatalog(false);
   }, []);
 
-  const toggleCoupon = useCallback((id: string) => {
-    setCoupons((prev) => prev.map((c) => (c.id === id ? { ...c, active: !c.active } : c)));
+  const refreshLibrary = useCallback(async () => {
+    const res = await apiFetch("/api/library", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      ownedScoreIds: string[];
+      savedScoreIds: string[];
+      orders: OrderRecord[];
+    };
+    setOwnedScoreIds(data.ownedScoreIds);
+    setSavedScoreIds(data.savedScoreIds);
+    setOrders(data.orders);
   }, []);
 
-  const deleteCoupon = useCallback((id: string) => {
-    setCoupons((prev) => prev.filter((c) => c.id !== id));
-  }, []);
-
-  const updateStoreSettings = useCallback((next: Partial<StoreSettings>) => {
-    setStoreSettings((prev) => ({ ...prev, ...next }));
-  }, []);
-
-  const createCollection = useCallback((col: Omit<CollectionItem, "id">) => {
-    const id = col.slug || `col-${Date.now()}`;
-    setCollections((prev) => [...prev, { ...col, id }]);
-    return id;
-  }, []);
-
-  const updateCollection = useCallback((updated: CollectionItem) => {
-    setCollections((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-  }, []);
-
-  const deleteCollection = useCallback((id: string) => {
-    setCollections((prev) => prev.filter((c) => c.id !== id));
-  }, []);
-
-  const toggleCollectionFeatured = useCallback((id: string) => {
-    setCollections((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, featuredOnHome: !c.featuredOnHome } : c))
-    );
-  }, []);
-
-  const setCollectionScores = useCallback((collectionId: string, scoreIds: string[]) => {
-    const scoreIdSet = new Set(scoreIds);
-    setScores((prev) =>
-      prev.map((s) =>
-        scoreIdSet.has(s.id)
-          ? { ...s, collection: collectionId as ScoreEdition["collection"] }
-          : s
-      )
-    );
-  }, []);
-
-  const playHarmonicPreview = useCallback((chord: number[]) => {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
-      const ctx = audioCtxRef.current;
-      if (ctx.state === "suspended") void ctx.resume();
-      const now = ctx.currentTime;
-      chord.forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq, now + idx * 0.16);
-        gain.gain.setValueAtTime(0.0001, now + idx * 0.16);
-        gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.16 + 0.08);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.16 + 2.2);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.16);
-        osc.stop(now + idx * 0.16 + 2.3);
-      });
-    } catch {
-      // Ignore audio errors
+  const refreshAdminData = useCallback(async () => {
+    const [ordersRes, couponsRes, settingsRes] = await Promise.all([
+      apiFetch("/api/admin/orders", { cache: "no-store" }),
+      apiFetch("/api/admin/coupons", { cache: "no-store" }),
+      apiFetch("/api/admin/settings", { cache: "no-store" }),
+    ]);
+    if (ordersRes.ok) {
+      const data = (await ordersRes.json()) as { orders: OrderRecord[] };
+      setOrders(data.orders);
+    }
+    if (couponsRes.ok) {
+      const data = (await couponsRes.json()) as { coupons: CouponRecord[] };
+      setCoupons(data.coupons);
+    }
+    if (settingsRes.ok) {
+      const data = (await settingsRes.json()) as { settings: StoreSettings | null };
+      if (data.settings) setStoreSettings(data.settings);
     }
   }, []);
-
-  const stopAudio = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    playProgressRef.current = 0;
-    setIsPlaying(false);
-    setPlayProgress(0);
-    setPlayingScore(null);
-  }, []);
-
-  const togglePlayScore = useCallback(
-    (score: ScoreEdition) => {
-      if (playingScore?.id === score.id && isPlaying) {
-        setIsPlaying(false);
-        if (timerRef.current) {
-          clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-        return;
-      }
-      setPlayingScore(score);
-      setIsPlaying(true);
-      playProgressRef.current = 0;
-      setPlayProgress(0);
-      playHarmonicPreview(score.previewChord);
-
-      if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = setInterval(() => {
-        const next = playProgressRef.current + 2;
-        if (next >= 100) {
-          playProgressRef.current = 0;
-          setPlayProgress(0);
-          setIsPlaying(false);
-          if (timerRef.current) {
-            clearInterval(timerRef.current);
-            timerRef.current = null;
-          }
-        } else {
-          playProgressRef.current = next;
-          setPlayProgress(next);
-        }
-      }, 200);
-    },
-    [playingScore, isPlaying, playHarmonicPreview]
-  );
 
   useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, []);
+    void refreshCatalog();
+    apiFetch("/api/auth/me", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as { user: AuthUserDTO };
+        return data.user;
+      })
+      .then(async (me) => {
+        setUser(me);
+        if (me) {
+          await refreshLibrary();
+          if (me.role === "admin") {
+            await refreshAdminData();
+          }
+        }
+      })
+      .finally(() => setAuthLoading(false));
+  }, [refreshCatalog, refreshLibrary, refreshAdminData]);
 
-  const addToCart = useCallback((score: ScoreEdition, license: LicenseTier = "personal") => {
-    setCart((prev) => {
-      const existing = prev.find((item) => item.score.id === score.id && item.license === license);
-      if (existing) {
-        return prev.map((item) =>
-          item.score.id === score.id && item.license === license
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        );
+  const login = useCallback(
+    async (email: string, password: string): Promise<AuthUserDTO> => {
+      const res = await apiFetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!res.ok) {
+        throw new Error(await readErrorMessage(res, "Sign in failed"));
       }
-      return [...prev, { score, license, quantity: 1 }];
-    });
+      const data = (await res.json()) as { user: AuthUserDTO };
+      setUser(data.user);
+      await refreshLibrary();
+      if (data.user.role === "admin") {
+        await refreshAdminData();
+      }
+      return data.user;
+    },
+    [refreshLibrary, refreshAdminData]
+  );
+
+  const register = useCallback(
+    async (name: string, email: string, password: string): Promise<AuthUserDTO> => {
+      const res = await apiFetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, password }),
+      });
+      if (!res.ok) {
+        throw new Error(await readErrorMessage(res, "Registration failed"));
+      }
+      const data = (await res.json()) as { user: AuthUserDTO };
+      setUser(data.user);
+      await refreshLibrary();
+      return data.user;
+    },
+    [refreshLibrary]
+  );
+
+  const logout = useCallback(async () => {
+    await apiFetch("/api/auth/logout", { method: "POST" });
+    setUser(null);
+    setOwnedScoreIds([]);
+    setSavedScoreIds([]);
+    setOrders([]);
   }, []);
 
-  const removeFromCart = useCallback((scoreId: string, license: LicenseTier) => {
-    setCart((prev) =>
-      prev.filter((item) => !(item.score.id === scoreId && item.license === license))
-    );
+  const toggleSaveScore = useCallback(
+    async (scoreId: string) => {
+      const alreadySaved = savedScoreIds.includes(scoreId);
+      if (!user) {
+        setSavedScoreIds((prev) =>
+          alreadySaved ? prev.filter((id) => id !== scoreId) : [...prev, scoreId]
+        );
+        toast.success(alreadySaved ? "Removed from bookmarks" : "Saved to bookmarks", {
+          id: `bookmark-${scoreId}`,
+        });
+        return;
+      }
+      const res = await apiFetch(`/api/library/saved/${encodeURIComponent(scoreId)}`, {
+        method: alreadySaved ? "DELETE" : "POST",
+      });
+      if (!res.ok) {
+        const msg = await readErrorMessage(res, "Failed to update bookmark");
+        toast.error(msg, { id: `bookmark-err-${scoreId}` });
+        throw new Error(msg);
+      }
+      setSavedScoreIds((prev) =>
+        alreadySaved ? prev.filter((id) => id !== scoreId) : [...prev, scoreId]
+      );
+      toast.success(alreadySaved ? "Removed from bookmarks" : "Saved to bookmarks", {
+        id: `bookmark-${scoreId}`,
+      });
+    },
+    [user, savedScoreIds]
+  );
+
+  const createScore = useCallback(
+    async (payload: CreateScoreFormPayload) => {
+      const form = new FormData();
+      form.append("title", payload.title);
+      form.append("composer", payload.composer);
+      form.append("arranger", payload.arranger);
+      form.append("era", payload.era);
+      form.append("instrument", payload.instrument);
+      form.append("difficulty", payload.difficulty);
+      form.append("keySignature", payload.keySignature);
+      form.append("tempoBpm", String(payload.tempoBpm));
+      form.append("pages", String(payload.pages));
+      form.append("priceIdr", String(payload.priceIdr));
+      form.append("description", payload.description);
+      form.append("editionNotes", payload.editionNotes);
+      form.append("pdf", payload.pdfFile);
+
+      const res = await apiFetch("/api/admin/scores", { method: "POST", body: form });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to create score"));
+      await refreshCatalog();
+    },
+    [refreshCatalog]
+  );
+
+  const updateScore = useCallback(
+    async (id: string, patch: Partial<ScoreEdition>) => {
+      const res = await apiFetch(`/api/admin/scores/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: patch.title,
+          composer: patch.composer,
+          arranger: patch.arranger,
+          era: patch.era,
+          instrument: patch.instrument,
+          difficulty: patch.difficulty,
+          keySignature: patch.keySignature,
+          tempoBpm: patch.tempoBpm,
+          pages: patch.pages,
+          priceIdr: patch.priceIdr,
+          description: patch.description,
+          editionNotes: patch.editionNotes,
+        }),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update score"));
+      await refreshCatalog();
+    },
+    [refreshCatalog]
+  );
+
+  const deleteScore = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/admin/scores/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to delete score"));
+      await refreshCatalog();
+    },
+    [refreshCatalog]
+  );
+
+  const createCollection = useCallback(
+    async (col: {
+      title: string;
+      slug?: string;
+      subtitle: string;
+      imageUrl: string;
+      featuredOnHome: boolean;
+      span: "md:col-span-2" | "md:col-span-1";
+      scoreIds: string[];
+    }) => {
+      const res = await apiFetch("/api/admin/collections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(col),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to create collection"));
+      await refreshCatalog();
+    },
+    [refreshCatalog]
+  );
+
+  const updateCollection = useCallback(
+    async (
+      id: string,
+      patch: {
+        title?: string;
+        subtitle?: string;
+        imageUrl?: string;
+        featuredOnHome?: boolean;
+        span?: "md:col-span-2" | "md:col-span-1";
+        scoreIds?: string[];
+      }
+    ) => {
+      const res = await apiFetch(`/api/admin/collections/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update collection"));
+      await refreshCatalog();
+    },
+    [refreshCatalog]
+  );
+
+  const deleteCollection = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/admin/collections/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to delete collection"));
+      await refreshCatalog();
+    },
+    [refreshCatalog]
+  );
+
+  const updateOrderStatus = useCallback(
+    async (orderId: string, action: "settle" | "refund" | "expire" | "resend_email") => {
+      const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to update order"));
+      await refreshAdminData();
+    },
+    [refreshAdminData]
+  );
+
+  const createCoupon = useCallback(
+    async (coupon: { code: string; discountPercent: number; description: string }) => {
+      const res = await apiFetch("/api/admin/coupons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(coupon),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to create coupon"));
+      await refreshAdminData();
+    },
+    [refreshAdminData]
+  );
+
+  const toggleCoupon = useCallback(
+    async (id: string, nextActive: boolean) => {
+      const res = await apiFetch(`/api/admin/coupons/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: nextActive }),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to toggle coupon"));
+      await refreshAdminData();
+    },
+    [refreshAdminData]
+  );
+
+  const deleteCoupon = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/admin/coupons/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to delete coupon"));
+      await refreshAdminData();
+    },
+    [refreshAdminData]
+  );
+
+  const updateStoreSettings = useCallback(async (patch: Partial<StoreSettings>) => {
+    const res = await apiFetch("/api/admin/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) throw new Error(await readErrorMessage(res, "Failed to save settings"));
+    const data = (await res.json()) as { settings: StoreSettings };
+    if (data.settings) setStoreSettings(data.settings);
+  }, []);
+
+  const addToCart = useCallback(
+    (score: ScoreEdition) => {
+      const exists = cart.some((item) => item.score.id === score.id);
+      if (exists) {
+        toast.info(`"${score.title}" is already in your cart`, { id: `cart-${score.id}` });
+        return;
+      }
+      setCart((prev) =>
+        prev.some((item) => item.score.id === score.id)
+          ? prev
+          : [...prev, { score, license: "personal", quantity: 1 }]
+      );
+      toast.success(`Added "${score.title}" to cart`, { id: `cart-${score.id}` });
+    },
+    [cart]
+  );
+
+  const removeFromCart = useCallback((scoreId: string) => {
+    setCart((prev) => prev.filter((item) => item.score.id !== scoreId));
   }, []);
 
   const clearCart = useCallback(() => setCart([]), []);
 
+  const openAiWithPrompt = useCallback((prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    setPendingAiPrompt(trimmed);
+    setIsAiOpen(true);
+  }, []);
+
   const cartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
   const cartSubtotal = cart.reduce(
-    (acc, item) =>
-      acc +
-      Math.round(item.score.priceIdr * LICENSE_MULTIPLIERS[item.license].multiplier) *
-        item.quantity,
+    (acc, item) => acc + (item.score.isFree ? 0 : item.score.priceIdr) * item.quantity,
     0
   );
 
-  const completeOrder = useCallback(
-    (method: string): MockOrder => {
-      const newOrder: MockOrder = {
-        id: `SL-2026-${Math.floor(8900 + Math.random() * 900)}`,
-        date: new Date().toISOString().slice(0, 10),
-        customerName: user?.name ?? "Guest Customer",
-        customerEmail: user?.email ?? "guest@solstave.com",
-        items: cart.map((c) => ({
-          title: c.score.title,
-          catalogNo: c.score.catalogNo,
-          license: c.license,
-          priceIdr: Math.round(c.score.priceIdr * LICENSE_MULTIPLIERS[c.license].multiplier),
-        })),
-        totalIdr: cartSubtotal,
-        method,
-        midtransTxId: `MT-${Math.floor(1000 + Math.random() * 8999)}-SN`,
-        status: "Settled",
-      };
-      setOrders((prev) => [newOrder, ...prev]);
-      setOwnedScoreIds((prev) => {
-        const next = new Set(prev);
-        cart.forEach((c) => next.add(c.score.id));
-        return Array.from(next);
+  const checkout = useCallback(
+    async (couponCode?: string) => {
+      const res = await apiFetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: cart.map((c) => ({ scoreId: c.score.id, license: c.license })),
+          couponCode: couponCode?.trim() || undefined,
+        }),
       });
+      if (!res.ok) {
+        throw new Error(await readErrorMessage(res, "Checkout failed"));
+      }
+      const data = (await res.json()) as {
+        orderId: string;
+        status: OrderStatus;
+        totalIdr: number;
+        snapToken: string | null;
+        redirectUrl: string | null;
+      };
       setCart([]);
-      return newOrder;
+      await refreshLibrary();
+      return data;
     },
-    [cart, cartSubtotal, user]
+    [cart, refreshLibrary]
   );
 
   const contextValue = useMemo<StoreContextValue>(
     () => ({
       scores,
+      loadingCatalog,
+      refreshCatalog,
       createScore,
       updateScore,
       deleteScore,
       user,
+      authLoading,
       login,
       register,
       logout,
@@ -573,7 +700,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toggleSaveScore,
       ownedScoreIds,
       orders,
-      completeOrder,
+      refreshLibrary,
+      refreshAdminData,
+      checkout,
       updateOrderStatus,
       coupons,
       createCoupon,
@@ -585,8 +714,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       createCollection,
       updateCollection,
       deleteCollection,
-      toggleCollectionFeatured,
-      setCollectionScores,
       cart,
       cartCount,
       cartSubtotal,
@@ -597,28 +724,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setIsCartOpen,
       isAiOpen,
       setIsAiOpen,
-      selectedScore,
-      setSelectedScore,
+      pendingAiPrompt,
+      setPendingAiPrompt,
+      openAiWithPrompt,
+      aiMessages,
+      setAiMessages,
       activeInstrument,
       setActiveInstrument,
       activeDifficulty,
       setActiveDifficulty,
       activeCollection,
       setActiveCollection,
+      activePriceType,
+      setActivePriceType,
       searchQuery,
       setSearchQuery,
-      playingScore,
-      isPlaying,
-      playProgress,
-      togglePlayScore,
-      stopAudio,
     }),
     [
       scores,
+      loadingCatalog,
+      refreshCatalog,
       createScore,
       updateScore,
       deleteScore,
       user,
+      authLoading,
       login,
       register,
       logout,
@@ -626,7 +756,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toggleSaveScore,
       ownedScoreIds,
       orders,
-      completeOrder,
+      refreshLibrary,
+      refreshAdminData,
+      checkout,
       updateOrderStatus,
       coupons,
       createCoupon,
@@ -638,8 +770,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       createCollection,
       updateCollection,
       deleteCollection,
-      toggleCollectionFeatured,
-      setCollectionScores,
       cart,
       cartCount,
       cartSubtotal,
@@ -648,16 +778,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       clearCart,
       isCartOpen,
       isAiOpen,
-      selectedScore,
+      pendingAiPrompt,
+      openAiWithPrompt,
+      aiMessages,
       activeInstrument,
       activeDifficulty,
       activeCollection,
+      activePriceType,
       searchQuery,
-      playingScore,
-      isPlaying,
-      playProgress,
-      togglePlayScore,
-      stopAudio,
     ]
   );
 

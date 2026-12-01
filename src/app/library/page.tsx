@@ -5,8 +5,6 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   Download,
-  Play,
-  Pause,
   Eye,
   ShoppingBag,
   Bookmark,
@@ -14,18 +12,22 @@ import {
   LayoutGrid,
   List,
   Search,
-  FolderOpen,
   Receipt,
   FileMusic,
+  KeyRound,
+  CreditCard,
+  RefreshCw,
 } from "lucide-react";
+import { toast } from "sonner";
+import { apiFetch, readApiError } from "@/lib/api-client";
+import { openMidtransSnap } from "@/lib/midtrans-snap";
 import { useStore } from "@/context/StoreContext";
-import { formatIdr } from "@/data/mock-scores";
+import { formatIdr } from "@/data/scores";
 import { Navbar } from "@/components/Navbar";
 import { ScoreSheetPlate } from "@/components/ScoreSheetPlate";
+import { ChangePasswordCard } from "@/components/ChangePasswordCard";
 import { FloatingAiButton } from "@/components/FloatingAiButton";
-import { AudioCompanionDock } from "@/components/AudioCompanionDock";
-import { AiConciergeDrawer } from "@/components/AiConciergeDrawer";
-import { CartCheckoutDrawer } from "@/components/CartCheckoutDrawer";
+import { StorefrontDrawers } from "@/components/StorefrontDrawers";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -48,12 +50,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-type LibrarySection = "owned" | "saved" | "setlists" | "orders";
+type LibrarySection = "owned" | "saved" | "orders" | "security";
 
 function LibraryContent() {
   const searchParams = useSearchParams();
   const initialSection: LibrarySection =
-    searchParams.get("tab") === "saved" ? "saved" : "owned";
+    searchParams.get("tab") === "saved"
+      ? "saved"
+      : searchParams.get("section") === "orders"
+        ? "orders"
+        : "owned";
 
   const {
     user,
@@ -62,17 +68,41 @@ function LibraryContent() {
     savedScoreIds,
     toggleSaveScore,
     orders,
+    refreshLibrary,
     addToCart,
     setIsCartOpen,
-    playingScore,
-    isPlaying,
-    togglePlayScore,
   } = useStore();
 
   const [section, setSection] = useState<LibrarySection>(initialSection);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [query, setQuery] = useState("");
   const [instrumentFilter, setInstrumentFilter] = useState("All");
+  const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
+
+  const handleSyncOrder = async (orderId: string, silentIfPending = false) => {
+    setSyncingOrderId(orderId);
+    try {
+      const res = await apiFetch(`/api/orders/${encodeURIComponent(orderId)}/sync`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        throw new Error(await readApiError(res, "Unable to check payment status."));
+      }
+      const data = (await res.json()) as { status: string };
+      await refreshLibrary();
+      if (data.status === "Settled") {
+        toast.success("Payment confirmed! Your PDF is now unlocked in My Scores.");
+      } else if (data.status === "Expired") {
+        toast.error("This order has expired.");
+      } else if (!silentIfPending) {
+        toast.info("Payment is still pending.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to check payment status.");
+    } finally {
+      setSyncingOrderId(null);
+    }
+  };
 
   const ownedScores = useMemo(() => {
     const ownedIdSet = new Set(ownedScoreIds);
@@ -131,8 +161,8 @@ function LibraryContent() {
   const navItems: { id: LibrarySection; label: string; count: number; icon: React.ReactNode }[] = [
     { id: "owned", label: "My Scores", count: ownedScoreIds.length, icon: <FileMusic className="h-4 w-4" /> },
     { id: "saved", label: "Saved & Bookmarks", count: savedScoreIds.length, icon: <Bookmark className="h-4 w-4" /> },
-    { id: "setlists", label: "Setlists", count: 2, icon: <FolderOpen className="h-4 w-4" /> },
     { id: "orders", label: "Order History", count: orders.length, icon: <Receipt className="h-4 w-4" /> },
+    { id: "security", label: "Account Security", count: 0, icon: <KeyRound className="h-4 w-4" /> },
   ];
 
   return (
@@ -155,7 +185,7 @@ function LibraryContent() {
 
             <Separator />
 
-            <nav className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:pb-0">
+            <nav className="flex flex-wrap gap-1.5 lg:flex-col">
               {navItems.map((item) => (
                 <Button
                   key={item.id}
@@ -263,7 +293,6 @@ function LibraryContent() {
               ) : viewMode === "grid" ? (
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
                   {ownedScores.map((score) => {
-                    const isCurrentPlaying = playingScore?.id === score.id && isPlaying;
                     return (
                       <Card key={score.id} className="overflow-hidden">
                         <div className="bg-muted p-4">
@@ -298,24 +327,13 @@ function LibraryContent() {
                             <Button
                               size="icon"
                               variant="outline"
-                              onClick={() => alert(`Downloading ${score.catalogNo}.pdf`)}
+                              asChild
                               aria-label={`Download ${score.title} PDF`}
                               className="h-8 w-8"
                             >
-                              <Download className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="outline"
-                              onClick={() => togglePlayScore(score)}
-                              aria-label={`Play ${score.title}`}
-                              className="h-8 w-8"
-                            >
-                              {isCurrentPlaying ? (
-                                <Pause className="h-3.5 w-3.5" />
-                              ) : (
-                                <Play className="h-3.5 w-3.5" />
-                              )}
+                              <a href={`/api/scores/${encodeURIComponent(score.id)}/download`}>
+                                <Download className="h-3.5 w-3.5" />
+                              </a>
                             </Button>
                           </div>
                         </CardContent>
@@ -359,13 +377,11 @@ function LibraryContent() {
                               <Button variant="outline" size="sm" asChild className="h-7 text-xs">
                                 <Link href={`/scores/${score.id}`}>Open</Link>
                               </Button>
-                              <Button
-                                size="sm"
-                                onClick={() => alert(`Downloading ${score.catalogNo}.pdf`)}
-                                className="h-7 text-xs"
-                              >
-                                <Download className="h-3 w-3" />
-                                <span>PDF</span>
+                              <Button size="sm" asChild className="h-7 text-xs">
+                                <a href={`/api/scores/${encodeURIComponent(score.id)}/download`}>
+                                  <Download className="h-3 w-3" />
+                                  <span>PDF</span>
+                                </a>
                               </Button>
                             </div>
                           </TableCell>
@@ -408,7 +424,7 @@ function LibraryContent() {
                         size="sm"
                         className="flex-1 text-xs"
                         onClick={() => {
-                          addToCart(score, "personal");
+                          addToCart(score);
                           setIsCartOpen(true);
                         }}
                       >
@@ -431,54 +447,68 @@ function LibraryContent() {
             </div>
           )}
 
-          {/* SETLISTS */}
-          {section === "setlists" && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {[
-                {
-                  name: "Evening Recital Program",
-                  subtitle: "2 pieces, approx. 10 minutes",
-                  items: scores.slice(0, 2),
-                },
-                {
-                  name: "Sight-Reading Practice",
-                  subtitle: "2 pieces, Beginner to Intermediate",
-                  items: [scores[6], scores[7]].filter(Boolean),
-                },
-              ].map((list) => (
-                <Card key={list.name}>
-                  <CardContent className="space-y-3 p-5">
-                    <div>
-                      <h3 className="text-base font-semibold text-foreground">{list.name}</h3>
-                      <p className="text-xs text-muted-foreground">{list.subtitle}</p>
-                    </div>
-                    <div className="space-y-2">
-                      {list.items.map((item) => (
-                        <Link
-                          key={item.id}
-                          href={`/scores/${item.id}`}
-                          className="flex items-center justify-between rounded-xl bg-muted p-3 transition-colors hover:bg-secondary"
-                        >
-                          <div className="min-w-0 pr-2">
-                            <p className="truncate text-xs font-semibold text-foreground">
-                              {item.title}
-                            </p>
-                            <p className="text-[11px] text-muted-foreground">{item.composer}</p>
-                          </div>
-                          <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        </Link>
-                      ))}
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
-
           {/* ORDER HISTORY */}
           {section === "orders" && (
             <Card className="overflow-hidden">
-              <Table>
+              <div className="divide-y divide-border md:hidden">
+                {orders.map((o) => (
+                  <div key={o.id} className="space-y-2 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-primary tabular-nums">{o.id}</span>
+                      <Badge variant="secondary" className="text-[11px]">
+                        {o.status}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-foreground">
+                      {o.items.map((i) => i.title).join(", ")}
+                    </p>
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span className="tabular-nums">{o.date} · {o.paymentMethod}</span>
+                      <span className="text-xs font-semibold text-foreground tabular-nums">
+                        {formatIdr(o.totalIdr)}
+                      </span>
+                    </div>
+                    {o.status === "Pending" && (o.snapToken || o.redirectUrl) && (
+                      <div className="flex flex-col gap-2">
+                        <Button
+                          size="sm"
+                          className="w-full text-xs"
+                          onClick={() =>
+                            openMidtransSnap({
+                              snapToken: o.snapToken,
+                              redirectUrl: o.redirectUrl,
+                              onSuccess: async () => {
+                                await handleSyncOrder(o.id, true);
+                              },
+                              onPending: () =>
+                                toast.info("Payment is still pending. You can resume anytime."),
+                              onError: (msg) => toast.error(msg),
+                              onClose: async () => {
+                                await handleSyncOrder(o.id, true);
+                              },
+                            })
+                          }
+                        >
+                          <CreditCard className="h-3.5 w-3.5" />
+                          <span>Continue Payment</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={syncingOrderId === o.id}
+                          onClick={() => void handleSyncOrder(o.id)}
+                          className="w-full text-xs"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${syncingOrderId === o.id ? "animate-spin" : ""}`} />
+                          <span>{syncingOrderId === o.id ? "Checking..." : "Check Status"}</span>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block">
+                <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Order ID</TableHead>
@@ -487,6 +517,7 @@ function LibraryContent() {
                     <TableHead>Method</TableHead>
                     <TableHead>Total</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Action</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -501,7 +532,7 @@ function LibraryContent() {
                       <TableCell className="text-xs">
                         {o.items.map((i) => i.title).join(", ")}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{o.method}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{o.paymentMethod}</TableCell>
                       <TableCell className="text-xs font-semibold tabular-nums">
                         {formatIdr(o.totalIdr)}
                       </TableCell>
@@ -510,11 +541,60 @@ function LibraryContent() {
                           {o.status}
                         </Badge>
                       </TableCell>
+                      <TableCell className="text-right">
+                        {o.status === "Pending" && (o.snapToken || o.redirectUrl) ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              onClick={() =>
+                                openMidtransSnap({
+                                  snapToken: o.snapToken,
+                                  redirectUrl: o.redirectUrl,
+                                  onSuccess: async () => {
+                                    await handleSyncOrder(o.id, true);
+                                  },
+                                  onPending: () =>
+                                    toast.info("Payment is still pending. You can resume anytime."),
+                                  onError: () =>
+                                    toast.error("Payment could not be completed. Please try again."),
+                                  onClose: async () => {
+                                    await handleSyncOrder(o.id, true);
+                                  },
+                                })
+                              }
+                            >
+                              <CreditCard className="h-3.5 w-3.5" />
+                              <span>Continue Payment</span>
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={syncingOrderId === o.id}
+                              onClick={() => void handleSyncOrder(o.id)}
+                              className="h-7 px-2 text-xs"
+                              aria-label={`Check status for ${o.id}`}
+                            >
+                              <RefreshCw className={`h-3.5 w-3.5 ${syncingOrderId === o.id ? "animate-spin" : ""}`} />
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
-              </Table>
+                </Table>
+              </div>
             </Card>
+          )}
+
+          {section === "security" && (
+            <div className="max-w-xl">
+              <ChangePasswordCard />
+            </div>
           )}
         </div>
       </div>
@@ -529,10 +609,8 @@ export default function LibraryPage() {
       <Suspense fallback={<div className="min-h-screen bg-background" />}>
         <LibraryContent />
       </Suspense>
-      <AudioCompanionDock />
       <FloatingAiButton />
-      <AiConciergeDrawer />
-      <CartCheckoutDrawer />
+      <StorefrontDrawers />
     </div>
   );
 }

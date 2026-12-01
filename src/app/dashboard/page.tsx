@@ -2,18 +2,11 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { Lock, ArrowLeft } from "lucide-react";
 import { useStore } from "@/context/StoreContext";
 import { AdminSidebar, type AdminModule } from "@/components/admin/AdminSidebar";
-import { AnalyticsView } from "@/components/admin/AnalyticsView";
-import { OrdersView } from "@/components/admin/OrdersView";
-import { CmsScoresView } from "@/components/admin/CmsScoresView";
-import {
-  CustomersView,
-  PromotionsView,
-} from "@/components/admin/CustomersPromotionsViews";
-import { CollectionsView } from "@/components/admin/CollectionsView";
-import { SettingsView } from "@/components/admin/SettingsView";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
@@ -26,6 +19,49 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 
+function DashboardModuleSkeleton() {
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Skeleton className="h-24 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
+      </div>
+      <Skeleton className="h-[320px] w-full rounded-xl" />
+    </div>
+  );
+}
+
+const AnalyticsView = dynamic(
+  () => import("@/components/admin/AnalyticsView").then((m) => m.AnalyticsView),
+  { ssr: false, loading: () => <DashboardModuleSkeleton /> }
+);
+const OrdersView = dynamic(
+  () => import("@/components/admin/OrdersView").then((m) => m.OrdersView),
+  { ssr: false, loading: () => <DashboardModuleSkeleton /> }
+);
+const CmsScoresView = dynamic(
+  () => import("@/components/admin/CmsScoresView").then((m) => m.CmsScoresView),
+  { ssr: false, loading: () => <DashboardModuleSkeleton /> }
+);
+const CustomersView = dynamic(
+  () => import("@/components/admin/CustomersPromotionsViews").then((m) => m.CustomersView),
+  { ssr: false, loading: () => <DashboardModuleSkeleton /> }
+);
+const PromotionsView = dynamic(
+  () => import("@/components/admin/CustomersPromotionsViews").then((m) => m.PromotionsView),
+  { ssr: false, loading: () => <DashboardModuleSkeleton /> }
+);
+const CollectionsView = dynamic(
+  () => import("@/components/admin/CollectionsView").then((m) => m.CollectionsView),
+  { ssr: false, loading: () => <DashboardModuleSkeleton /> }
+);
+const SettingsView = dynamic(
+  () => import("@/components/admin/SettingsView").then((m) => m.SettingsView),
+  { ssr: false, loading: () => <DashboardModuleSkeleton /> }
+);
+
 const MODULE_TITLES: Record<AdminModule, string> = {
   analytics: "Analytics",
   orders: "Orders",
@@ -37,7 +73,7 @@ const MODULE_TITLES: Record<AdminModule, string> = {
 };
 
 export default function DashboardPage() {
-  const { user, login } = useStore();
+  const { user } = useStore();
   const [activeModule, setActiveModule] = useState<AdminModule>("analytics");
 
   if (user?.role !== "admin") {
@@ -54,12 +90,8 @@ export default function DashboardPage() {
               settings.
             </p>
             <div className="space-y-2 pt-2">
-              <Button
-                size="lg"
-                className="w-full"
-                onClick={() => login("owner@solstave.com", "admin", "Store Owner")}
-              >
-                Sign in as Store Owner (Demo)
+              <Button size="lg" asChild className="w-full">
+                <Link href="/login">Sign in as Store Owner</Link>
               </Button>
               <Button variant="ghost" size="sm" asChild className="w-full text-muted-foreground">
                 <Link href="/">
