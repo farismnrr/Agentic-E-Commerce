@@ -4,6 +4,7 @@ import { UnauthorizedError } from "@/server/domain/errors";
 import type { OrderStatus } from "@/server/domain/types";
 import { verifyMidtransSignature } from "@/server/infrastructure/midtrans/client";
 import { applyOrderStatusTransition } from "@/server/application/orders";
+import { notifyN8nOrderSettled } from "@/server/infrastructure/n8n/webhook";
 import { handleApiError, parseJsonBody } from "@/server/infrastructure/http/rfc9457";
 
 export const runtime = "nodejs";
@@ -56,6 +57,15 @@ export async function POST(req: Request) {
       paymentMethod: body.payment_type,
       midtransTxId: body.transaction_id,
     });
+
+    if (result.status === "Settled" && result.changed) {
+      void notifyN8nOrderSettled({
+        orderId: result.orderId,
+        status: result.status,
+        source: "midtrans_notification",
+        paymentMethod: body.payment_type,
+      });
+    }
 
     return NextResponse.json({
       received: true,

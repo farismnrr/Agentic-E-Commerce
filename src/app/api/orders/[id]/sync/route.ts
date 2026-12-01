@@ -6,6 +6,7 @@ import { queryOne } from "@/server/infrastructure/postgres/db";
 import { getStoreSettingsRow } from "@/server/infrastructure/postgres/repositories";
 import { getMidtransTransactionStatus } from "@/server/infrastructure/midtrans/client";
 import { applyOrderStatusTransition } from "@/server/application/orders";
+import { notifyN8nOrderSettled } from "@/server/infrastructure/n8n/webhook";
 import { enforceRateLimit, handleApiError } from "@/server/infrastructure/http/rfc9457";
 
 export const runtime = "nodejs";
@@ -80,6 +81,15 @@ export async function POST(
       paymentMethod: midtransStatus.paymentType || "Midtrans Snap",
       midtransTxId: midtransStatus.transactionId,
     });
+
+    if (result.status === "Settled" && result.changed) {
+      void notifyN8nOrderSettled({
+        orderId: order.id,
+        status: result.status,
+        source: "midtrans_sync",
+        paymentMethod: midtransStatus.paymentType || "Midtrans Snap",
+      });
+    }
 
     return NextResponse.json(
       { orderId: order.id, status: result.status, changed: result.changed },

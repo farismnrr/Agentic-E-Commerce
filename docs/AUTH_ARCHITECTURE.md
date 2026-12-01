@@ -1,20 +1,43 @@
-# Authentication & Role Architecture — Solstave
+# Authentication Architecture
 
-## 1. Standards-Based Auth Flow (NOT Better Auth)
-Solstave uses an explicit **Backend-for-Frontend (BFF)** authentication architecture built on standard **OIDC / OAuth 2.1 + PKCE + JWKS + HttpOnly Cookies** (using `jose` in Next.js App Router).
+Solstave uses an **OIDC + PKCE + ES256 JWKS + `HttpOnly` Cookie** BFF (Backend-for-Frontend) flow. No JWTs or secrets are ever stored in `localStorage`.
 
-- **Authentication Method**: Email + Password (issued via OIDC / OAuth 2.1 Authorization Code Flow with **PKCE `S256`**).
-- **Cryptographic Verification (JWKS)**:
-  - Tokens are signed with asymmetric keys (`RS256` / `ES256`) and verified server-side against `/.well-known/jwks.json` using `jose` (`createRemoteJWKSet` + `jwtVerify`).
-- **Session Storage (`HttpOnly` Cookies)**:
-  - Access, Refresh, and ID tokens **never** touch `localStorage`, `sessionStorage`, or client-side JavaScript.
-  - The browser only receives an encrypted, `HttpOnly`, `Secure` (in production), `SameSite=Lax` session cookie managed by Next.js Route Handlers / Server Actions.
+## Login & Session Flow
 
-## 2. Single-Vendor Role Model (MuseScore-Style Storefront)
-Solstave is a **single-vendor** digital sheet music store (one store owner sells curated editions; no third-party seller marketplace):
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Next.js BFF (/api/auth/*)
+    participant DB as PostgreSQL
 
-| Role | Capabilities |
-| --- | --- |
-| `guest` | Browse catalogue, listen to audio previews, view watermarked score samples, add/remove items in Cart. **Cannot checkout**—redirected to Register / Sign In when proceeding to Midtrans Snap. |
-| `customer` | Full checkout via Midtrans Snap, access `/library` (owned PDF downloads via signed URLs, saved bookmarks, order history). |
-| `admin` | Store Owner. Full access to `/dashboard` (Revenue & Download Analytics, Score CMS CRUD, Orders management, AI Models & Subscription CLI settings). |
+    B->>A: POST /api/auth/login (email + password)
+    A->>DB: Verify Argon2/scrypt password & issue PKCE S256 code
+    A->>DB: Exchange code for ES256 access token + rotating refresh token
+    A-->>B: Set HttpOnly, SameSite=Lax cookies (solstave_access, solstave_refresh)
+    B->>A: GET /api/auth/me or protected API
+    A->>A: Verify ES256 JWT (issuer, audience)
+    A-->>B: User profile / authorized data
+```
+
+## Password Reset Flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant API as /api/auth/forgot-password
+    participant M as Gmail SMTP / Resend
+    participant R as /api/auth/reset-password
+
+    U->>API: Submit email
+    API->>M: Send reset link (https://solstave.farismunir.my.id/reset-password?token=...)
+    U->>R: Submit new password + token
+    R->>R: Hash token, update password, revoke all refresh tokens
+```
+
+## Roles
+
+| Role | Access |
+|---|---|
+| `guest` | Browse catalog, preview Page 1, manage local cart, ask Music Assistant |
+| `customer` | Checkout with Midtrans Snap, access `/library`, download owned PDFs, change password |
+| `admin` | Full `/dashboard` access (Analytics, Orders, Score CMS, Collections, Coupons, AI Settings) |

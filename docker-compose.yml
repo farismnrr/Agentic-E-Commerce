@@ -2,7 +2,11 @@ services:
   app:
     build:
       context: .
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SERVER_URL: ${NEXT_PUBLIC_SERVER_URL}
+        NEXT_PUBLIC_MIDTRANS_CLIENT_KEY: ${NEXT_PUBLIC_MIDTRANS_CLIENT_KEY}
+        NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION: ${NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION}
     container_name: sheetmusic_app
     restart: unless-stopped
     ports:
@@ -10,15 +14,11 @@ services:
     env_file:
       - .env
     environment:
-      WATCHPACK_POLLING: "true"
-      CHOKIDAR_USEPOLLING: "true"
+      NODE_ENV: production
       AI_PLAN_AUTH_DIR: /data/ai-plans
       DATABASE_URL: postgresql://${POSTGRES_USER:-sheetmusic}:${POSTGRES_PASSWORD:-sheetmusic_dev_pass}@shared-postgres:5432/${POSTGRES_DB:-sheetmusic_db}
       S3_ENDPOINT: http://minio:9000
     volumes:
-      - .:/app
-      - /app/node_modules
-      - /app/.next
       - ai_plans_data:/data/ai-plans
     depends_on:
       minio:
@@ -66,8 +66,27 @@ services:
       echo 'MinIO buckets initialized successfully.';
       "
 
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:1.95.3
+    container_name: sheetmusic_n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      WEBHOOK_URL: http://n8n:5678/
+      GENERIC_TIMEZONE: Asia/Jakarta
+      N8N_SECURE_COOKIE: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    networks:
+      - default
+
 volumes:
   minio_data:
+  n8n_data:
   ai_plans_data:
 
 networks:

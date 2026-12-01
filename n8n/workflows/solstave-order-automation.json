@@ -1,0 +1,81 @@
+{
+  "name": "Solstave Order Settled Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "solstave-order-settled",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "solstave-webhook-trigger",
+      "name": "Order Settled Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "solstave-order-settled"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://app:3000/api/automation/store-summary",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Solstave-Webhook-Secret",
+              "value": "={{ $json.headers['x-solstave-webhook-secret'] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "solstave-fetch-summary",
+      "name": "Fetch Live Store Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'order.settled', order: $('Order Settled Webhook').item.json.body, storeSnapshot: $json } }}",
+        "options": {}
+      },
+      "id": "solstave-respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Order Settled Webhook": {
+      "main": [
+        [
+          {
+            "node": "Fetch Live Store Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Live Store Summary": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

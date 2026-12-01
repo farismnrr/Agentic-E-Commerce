@@ -1,19 +1,18 @@
-# Brand Identity — Solstave
+# Solstave Brand & Visual Identity
 
-## 1. Name & Copyright Safety
-- **Brand Name**: **Solstave**
-- **Rationale**: Coined portmanteau with zero conflicts against major music publishers or mainstream software trademarks.
+Solstave is designed like a **modern printed sheet-music house**—clean paper tones, crisp ink typography, and zero visual clutter.
 
-## 2. Philosophy
-- **Sol**: The 5th scale degree (dominant) and G-clef harmonic anchor, as well as the Latin root for light and clarity.
-- **Stave**: The five-line musical staff—the architectural grid that turns ephemeral sound into enduring sight.
-- **Core Meaning**: *"Sound illuminated on the staff."*
+## Palette & Typography
 
-## 3. Logo Emblem Geometry
-- **Mark**: Minimalist geometric publisher emblem—five horizontal parallel stave lines intersected by a clean vertical stem and a single warm brass pitch circle (`#B0843B`) on a deep Urtext blue (`#1B3B6F`) field.
-- **Assets**:
-  - `public/images/solstave-logo.webp` (Navbar & brand mark, generated via Molab FLUX 3)
-  - `src/app/icon.png` (App Router favicon, 256×256 PNG)
+| Token | Value | Purpose |
+|---|---|---|
+| **Background** | Warm Paper (`#FAF9F5`) | Comfortable long-form reading |
+| **Primary Accent** | Prussian Blue (`#1E3A5F`) | Actions, active badges, links |
+| **Secondary Ink** | Slate & Muted Gray | Metadata, subtitles, dividers |
+| **Font Family** | `Instrument Sans` (single font) | Hierarchy via weight (`400`–`700`) and `tabular-nums` |
 
-## 4. Typography
-- **Single Typeface**: `Instrument Sans` (`400`, `500`, `600`, `700`) across all headings, body copy, prices, and catalog codes (using `tabular-nums` for aligned numerals). No serif/mono font mixing.
+## UI Principles
+
+- **shadcn/ui + Lucide only**: Standard accessible primitives from `src/components/ui/` and crisp `lucide-react` icons.
+- **English (`en`) default**: All storefront copy, empty states, notifications, and AI replies default to English.
+- **Responsive by default**: Desktop (`1536×695`) and mobile (`390×844`) layouts avoid horizontal overflow by switching wide tables to stacked cards on small screens.

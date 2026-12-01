@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+.env
+.env.*
+*.log
+docs
+n8n
+Dockerfile*
+docker-compose.yml
+README.md
