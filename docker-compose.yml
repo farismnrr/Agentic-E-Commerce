@@ -21,8 +21,8 @@ services:
     volumes:
       - ai_plans_data:/data/ai-plans
     depends_on:
-      shared-postgres:
-        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
       minio:
         condition: service_healthy
 
@@ -43,6 +43,23 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+
+  db-migrate:
+    image: pgvector/pgvector:pg17
+    restart: "no"
+    depends_on:
+      shared-postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: shared-postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-sheetmusic}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PGDATABASE: ${POSTGRES_DB:-sheetmusic_db}
+    entrypoint: ["psql", "--no-psqlrc", "--file=/migrations/bootstrap.sql"]
+    command: []
+    volumes:
+      - ./scripts/migrations:/migrations:ro
 
   minio:
     image: pgsty/minio:latest

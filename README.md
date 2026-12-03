@@ -29,7 +29,7 @@ flowchart LR
 
 ## Quick Start (Local Docker Review)
 
-Run these commands from the repository root. You need Docker with Compose, plus Node.js 22 and pnpm 12 for the host-side database scripts.
+Run these commands from the repository root. You need Docker with Compose. Node.js 22 and pnpm 12 are needed only if you run the optional host-side seed script.
 
 1. **Configure the environment.**
    ```bash
@@ -39,35 +39,29 @@ Run these commands from the repository root. You need Docker with Compose, plus 
 
    Configure `AUTH_*` for login and `N8N_ENCRYPTION_KEY` / `N8N_WEBHOOK_SECRET` for automation. Use Midtrans **Sandbox** credentials for checkout, `VOYAGE_API_KEY` for embeddings, and SMTP or Resend credentials if testing email. Keep `.env` out of Git.
 
-2. **Start PostgreSQL 17 with pgvector.**
-   The repository's `docker-compose.yml` starts its own database and stores data in a named volume. No external Docker network or database is needed.
+2. **Build and start the stack.**
    ```bash
-   docker compose up -d --wait shared-postgres
-   ```
-   PostgreSQL is published only on loopback for the host-side scripts. If port `5432` is in use, change `POSTGRES_PORT` and the port in `DATABASE_URL`; the internal port stays `5432`.
-
-3. **Apply the schema and start the stack.**
-   ```bash
-   pnpm install --frozen-lockfile
-   node --env-file=.env --import tsx scripts/migrate.ts
    docker compose up -d --build
    ```
-   The migration enables `vector` and `pgcrypto`. Run it before first use; starting Compose does not populate the schema or seed data.
+   Compose starts PostgreSQL 17 with pgvector and stores its data in a named volume. The one-shot `db-migrate` service waits for PostgreSQL, applies the initial schema only when needed, and exits before the app starts. If the schema already exists, including a database initialized with the old manual command, it skips the migration. If migration fails, the app does not start; check `docker compose logs db-migrate`.
 
-4. **Seed sample data only if you have the demo assets.**
+   PostgreSQL is published only on loopback for optional host-side scripts. If port `5432` is in use, change `POSTGRES_PORT` and the matching port in `DATABASE_URL`; the internal port stays `5432`.
+
+3. **Seed sample data only if you have the demo assets.**
    A fresh database has the schema but no seeded demo accounts or catalog. The seed script needs `/tmp/solstave-seed-pdfs/manifest.json`, its referenced PDFs and preview images, the MinIO buckets created by `minio-init`, and a valid `VOYAGE_API_KEY`. Wait for MinIO initialization before running:
    ```bash
+   pnpm install --frozen-lockfile
    node --env-file=.env --import tsx scripts/seed.ts
    ```
    If you do not have the seed assets, skip this command and use the hosted demo from the submission to review the populated storefront.
 
-5. **Import the n8n workflow.**
+4. **Import the n8n workflow.**
    ```bash
    docker compose exec n8n n8n import:workflow --input=/workflows/solstave-order-automation.json
    ```
    In the n8n UI, confirm that **Solstave Order Settled Automation** is active. The app uses the production webhook path in `N8N_WEBHOOK_URL` for `order.settled` events.
 
-6. **Open the app.**
+5. **Open the app.**
    - Storefront: `http://localhost:3000`
    - Admin dashboard: `http://localhost:3000/dashboard`
    - n8n UI: `http://localhost:5678`
