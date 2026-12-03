@@ -27,34 +27,56 @@ flowchart LR
 | **Security & Auth** | OIDC + PKCE + ES256 JWKS + `HttpOnly` cookies, password reset via Gmail SMTP/Resend, RFC 9457 errors, W3C `traceparent` logs |
 | **Automation** | Self-hosted n8n workflow triggered on `order.settled` to fetch a live store KPI snapshot |
 
-## Quick Start (Docker Production Mode)
+## Quick Start (Local Docker Review)
 
-1. **Configure environment variables**:
+Run these commands from the repository root. You need Docker with Compose, plus Node.js 22 and pnpm 12 for the host-side database scripts.
+
+1. **Configure the environment.**
    ```bash
    cp .env.example .env
    ```
-   Fill in PostgreSQL, MinIO/S3, Midtrans Sandbox/Prod keys, `AUTH_*` secrets, `VOYAGE_API_KEY`, Gmail SMTP (or `RESEND_API_KEY`), and `N8N_*` secrets.
+   Set a local `POSTGRES_PASSWORD` and update the host-side `DATABASE_URL` to match `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB`. Use `localhost` for the host URL; Compose configures the app container to use `shared-postgres:5432`. Keep the host-side `S3_ENDPOINT` at `http://localhost:9000` for local seeding and use matching `MINIO_ROOT_*` and `S3_*` credentials.
 
-2. **Build and start the stack**:
+   Configure `AUTH_*` for login and `N8N_ENCRYPTION_KEY` / `N8N_WEBHOOK_SECRET` for automation. Use Midtrans **Sandbox** credentials for checkout, `VOYAGE_API_KEY` for embeddings, and SMTP or Resend credentials if testing email. Keep `.env` out of Git.
+
+2. **Start PostgreSQL 17 with pgvector.**
+   Compose does not provision PostgreSQL. If `shared-postgres` already resolves on `shared-network`, reuse it with a dedicated review database and role. On a clean machine, the following example uses the default database and user from `.env.example`. Enter the same password as in `.env`.
    ```bash
+   docker network inspect shared-network >/dev/null 2>&1 || docker network create shared-network
+   read -rsp 'Local PostgreSQL password: ' POSTGRES_PASSWORD; echo
+   export POSTGRES_PASSWORD
+   docker run -d --name shared-postgres --network shared-network \
+     -p 127.0.0.1:5432:5432 -e POSTGRES_USER=sheetmusic \
+     -e POSTGRES_DB=sheetmusic_db -e POSTGRES_PASSWORD pgvector/pgvector:pg17
+   unset POSTGRES_PASSWORD
+   docker exec shared-postgres pg_isready -h 127.0.0.1 -U sheetmusic -d sheetmusic_db
+   ```
+   Wait for `pg_isready` to report that PostgreSQL is accepting connections. If host port `5432` is taken, publish a different host port and update `DATABASE_URL`; the container port stays `5432`.
+
+3. **Apply the schema and start the stack.**
+   ```bash
+   pnpm install --frozen-lockfile
+   node --env-file=.env --import tsx scripts/migrate.ts
    docker compose up -d --build
    ```
+   The migration enables `vector` and `pgcrypto`. If you reuse a managed database, make sure the extensions are available and the migration role is allowed to create them, or have the database administrator enable them first.
 
-3. **Run database migrations & seed data**:
+4. **Seed sample data only if you have the demo assets.**
+   A fresh database has the schema but no seeded demo accounts or catalog. The seed script needs `/tmp/solstave-seed-pdfs/manifest.json`, its referenced PDFs and preview images, the MinIO buckets created by `minio-init`, and a valid `VOYAGE_API_KEY`. Wait for MinIO initialization before running:
    ```bash
-   pnpm db:migrate && pnpm db:seed
+   node --env-file=.env --import tsx scripts/seed.ts
    ```
+   If you do not have the seed assets, skip this command and use the hosted demo from the submission to review the populated storefront.
 
-4. **Import & activate the n8n workflow** (one-time):
+5. **Import the n8n workflow.**
    ```bash
-   docker exec sheetmusic_n8n n8n import:workflow --input=/workflows/solstave-order-automation.json
-   docker exec sheetmusic_n8n n8n update:workflow --all --active=true
-   docker restart sheetmusic_n8n
+   docker compose exec n8n n8n import:workflow --input=/workflows/solstave-order-automation.json
    ```
+   In the n8n UI, confirm that **Solstave Order Settled Automation** is active. The app uses the production webhook path in `N8N_WEBHOOK_URL` for `order.settled` events.
 
-5. **Open the app**:
+6. **Open the app.**
    - Storefront: `http://localhost:3000`
-   - Admin Dashboard: `http://localhost:3000/dashboard`
+   - Admin dashboard: `http://localhost:3000/dashboard`
    - n8n UI: `http://localhost:5678`
 
 ## Development Mode (Hot Reload)
