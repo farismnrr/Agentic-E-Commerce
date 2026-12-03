@@ -35,23 +35,16 @@ Run these commands from the repository root. You need Docker with Compose, plus 
    ```bash
    cp .env.example .env
    ```
-   Set a local `POSTGRES_PASSWORD` and update the host-side `DATABASE_URL` to match `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB`. Use `localhost` for the host URL; Compose configures the app container to use `shared-postgres:5432`. Keep the host-side `S3_ENDPOINT` at `http://localhost:9000` for local seeding and use matching `MINIO_ROOT_*` and `S3_*` credentials.
+   Set a local `POSTGRES_PASSWORD` using URL-safe characters and update the host-side `DATABASE_URL` to match `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `POSTGRES_PORT`. Use `localhost` for the host URL; the app container connects to `shared-postgres:5432` on the Compose network. Keep the host-side `S3_ENDPOINT` at `http://localhost:9000` for local seeding and use matching `MINIO_ROOT_*` and `S3_*` credentials.
 
    Configure `AUTH_*` for login and `N8N_ENCRYPTION_KEY` / `N8N_WEBHOOK_SECRET` for automation. Use Midtrans **Sandbox** credentials for checkout, `VOYAGE_API_KEY` for embeddings, and SMTP or Resend credentials if testing email. Keep `.env` out of Git.
 
 2. **Start PostgreSQL 17 with pgvector.**
-   Compose does not provision PostgreSQL. If `shared-postgres` already resolves on `shared-network`, reuse it with a dedicated review database and role. On a clean machine, the following example uses the default database and user from `.env.example`. Enter the same password as in `.env`.
+   The repository's `docker-compose.yml` starts its own database and stores data in a named volume. No external Docker network or database is needed.
    ```bash
-   docker network inspect shared-network >/dev/null 2>&1 || docker network create shared-network
-   read -rsp 'Local PostgreSQL password: ' POSTGRES_PASSWORD; echo
-   export POSTGRES_PASSWORD
-   docker run -d --name shared-postgres --network shared-network \
-     -p 127.0.0.1:5432:5432 -e POSTGRES_USER=sheetmusic \
-     -e POSTGRES_DB=sheetmusic_db -e POSTGRES_PASSWORD pgvector/pgvector:pg17
-   unset POSTGRES_PASSWORD
-   docker exec shared-postgres pg_isready -h 127.0.0.1 -U sheetmusic -d sheetmusic_db
+   docker compose up -d --wait shared-postgres
    ```
-   Wait for `pg_isready` to report that PostgreSQL is accepting connections. If host port `5432` is taken, publish a different host port and update `DATABASE_URL`; the container port stays `5432`.
+   PostgreSQL is published only on loopback for the host-side scripts. If port `5432` is in use, change `POSTGRES_PORT` and the port in `DATABASE_URL`; the internal port stays `5432`.
 
 3. **Apply the schema and start the stack.**
    ```bash
@@ -59,7 +52,7 @@ Run these commands from the repository root. You need Docker with Compose, plus 
    node --env-file=.env --import tsx scripts/migrate.ts
    docker compose up -d --build
    ```
-   The migration enables `vector` and `pgcrypto`. If you reuse a managed database, make sure the extensions are available and the migration role is allowed to create them, or have the database administrator enable them first.
+   The migration enables `vector` and `pgcrypto`. Run it before first use; starting Compose does not populate the schema or seed data.
 
 4. **Seed sample data only if you have the demo assets.**
    A fresh database has the schema but no seeded demo accounts or catalog. The seed script needs `/tmp/solstave-seed-pdfs/manifest.json`, its referenced PDFs and preview images, the MinIO buckets created by `minio-init`, and a valid `VOYAGE_API_KEY`. Wait for MinIO initialization before running:
