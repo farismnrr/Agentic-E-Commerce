@@ -3,14 +3,15 @@ import { NextResponse } from "next/server";
 import { UnauthorizedError } from "@/server/domain/errors";
 import { rotateRefreshSession } from "@/server/application/auth";
 import { REFRESH_COOKIE_NAME } from "@/server/infrastructure/auth/jwt";
-import { enforceRateLimit, handleApiError } from "@/server/infrastructure/http/rfc9457";
+import { handleApiError } from "@/server/infrastructure/http/rfc9457";
+import { enforceDistributedRateLimit } from "@/server/infrastructure/http/rate-limit-postgres";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {
-    enforceRateLimit(req, "auth:refresh", 30, 60_000);
+    await enforceDistributedRateLimit(req, "auth:refresh", 30, 60_000);
     const cookieStore = await cookies();
     const rawRefresh = cookieStore.get(REFRESH_COOKIE_NAME)?.value;
     if (!rawRefresh) {

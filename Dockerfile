@@ -23,31 +23,27 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN pnpm build
 
-FROM node:22-slim AS cli
-RUN npm install --prefix /opt/cli --omit=dev --no-audit --no-fund \
-    @anthropic-ai/claude-code \
-    @openai/codex \
-    && npm cache clean --force
-
 FROM node:22-slim AS runner
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 1001 nodejs \
+    && useradd --system --uid 1001 --gid nodejs --create-home nextjs \
+    && mkdir -p /data/ai-plans \
+    && chown -R nextjs:nodejs /app /data/ai-plans
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-COPY --from=cli /opt/cli /opt/cli
-RUN ln -s /opt/cli/node_modules/.bin/claude /usr/local/bin/claude \
-    && ln -s /opt/cli/node_modules/.bin/codex /usr/local/bin/codex
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
+USER nextjs
 
 EXPOSE 3000
 

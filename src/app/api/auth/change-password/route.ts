@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { changePassword } from "@/server/application/auth";
 import { requireAuth } from "@/server/infrastructure/auth/jwt";
-import { enforceRateLimit, handleApiError, parseJsonBody } from "@/server/infrastructure/http/rfc9457";
+import { handleApiError, parseJsonBody } from "@/server/infrastructure/http/rfc9457";
+import { enforceDistributedRateLimit } from "@/server/infrastructure/http/rate-limit-postgres";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ const changePasswordSchema = z
 
 export async function POST(req: Request) {
   try {
-    enforceRateLimit(req, "auth:change-password", 10, 60_000);
+    await enforceDistributedRateLimit(req, "auth:change-password", 10, 60_000);
     const user = await requireAuth();
     const body = await parseJsonBody(req, (data) => changePasswordSchema.parse(data));
     await changePassword({

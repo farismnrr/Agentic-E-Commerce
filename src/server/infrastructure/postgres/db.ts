@@ -9,13 +9,30 @@ const globalForPg = globalThis as unknown as {
   __solstavePgPool?: Pool;
 };
 
+const DB_SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+export function getValidatedDbSchema(): string | null {
+  const schema = process.env.DB_SCHEMA?.trim();
+  if (!schema) return null;
+  if (!DB_SCHEMA_RE.test(schema)) {
+    throw new Error(
+      `Invalid DB_SCHEMA "${schema}". Must match ^[a-z_][a-z0-9_]{0,62}$.`
+    );
+  }
+  return schema;
+}
+
 function createPool(): Pool {
   const connectionString = process.env.DATABASE_URL?.trim();
   if (!connectionString) {
     throw new Error("DATABASE_URL environment variable is required");
   }
+  const schema = getValidatedDbSchema();
   return new Pool({
     connectionString,
+    ...(schema && schema !== "public"
+      ? { options: `--search_path=${schema},public` }
+      : {}),
     max: 15,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
@@ -27,6 +44,13 @@ export function getPool(): Pool {
     globalForPg.__solstavePgPool = createPool();
   }
   return globalForPg.__solstavePgPool;
+}
+
+export async function resetPoolForTests(): Promise<void> {
+  if (globalForPg.__solstavePgPool) {
+    await globalForPg.__solstavePgPool.end();
+    globalForPg.__solstavePgPool = undefined;
+  }
 }
 
 export function appendSqlCommenter(sql: string, traceparent: string): string {

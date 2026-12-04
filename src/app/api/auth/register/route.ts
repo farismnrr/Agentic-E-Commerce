@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { registerCustomer } from "@/server/application/auth";
-import { enforceRateLimit, handleApiError, parseJsonBody } from "@/server/infrastructure/http/rfc9457";
+import { handleApiError, parseJsonBody } from "@/server/infrastructure/http/rfc9457";
+import { enforceDistributedRateLimit } from "@/server/infrastructure/http/rate-limit-postgres";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ const registerSchema = z
 
 export async function POST(req: Request) {
   try {
-    enforceRateLimit(req, "auth:register", 15, 60_000);
+    await enforceDistributedRateLimit(req, "auth:register", 15, 60_000);
     const body = await parseJsonBody(req, (data) => registerSchema.parse(data));
     const user = await registerCustomer(body);
     return NextResponse.json({ user }, { status: 201, headers: { "Cache-Control": "no-store" } });

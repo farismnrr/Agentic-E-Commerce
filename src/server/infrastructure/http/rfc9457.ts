@@ -146,12 +146,90 @@ export async function parseJsonBody<T>(req: Request, parse: (data: unknown) => T
   return parse(raw);
 }
 
+const MAX_RATE_LIMIT_ENTRIES = 10_000;
+
+export interface RateLimitEntry {
+  count: number;
+  resetAt: number;
+}
+
+export interface RateLimitStore {
+  get(key: string): RateLimitEntry | undefined;
+  set(key: string, entry: RateLimitEntry): void;
+  prune(now: number, maxEntries: number): void;
+}
+
+export class InMemoryRateLimitStore implements RateLimitStore {
+  constructor(private readonly map = new Map<string, RateLimitEntry>()) {}
+
+  get(key: string): RateLimitEntry | undefined {
+    return this.map.get(key);
+  }
+
+  set(key: string, entry: RateLimitEntry): void {
+    this.map.set(key, entry);
+  }
+
+  prune(now: number, maxEntries: number): void {
+    if (this.map.size < maxEntries) return;
+    for (const [k, v] of this.map) {
+      if (v.resetAt <= now) this.map.delete(k);
+    }
+    if (this.map.size >= maxEntries) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey !== undefined) this.map.delete(oldestKey);
+    }
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+}
+
 const globalForRateLimit = globalThis as unknown as {
-  __solstaveRateLimits?: Map<string, { count: number; resetAt: number }>;
+  __solstaveRateLimits?: Map<string, RateLimitEntry>;
 };
 
-const rateLimits = globalForRateLimit.__solstaveRateLimits ?? new Map();
+const rateLimits = globalForRateLimit.__solstaveRateLimits ?? new Map<string, RateLimitEntry>();
 globalForRateLimit.__solstaveRateLimits = rateLimits;
+const defaultRateLimitStore = new InMemoryRateLimitStore(rateLimits);
+
+export function resetRateLimitsForTests(): void {
+  defaultRateLimitStore.clear();
+}
+
+export function extractClientIp(req: Request): string {
+  if (process.env.TRUST_PROXY?.trim().toLowerCase() === "true") {
+    return (
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip")?.trim() ||
+      "direct"
+    );
+  }
+  return "direct";
+}
+
+export function enforceRateLimitWithStore(
+  store: RateLimitStore,
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): void {
+  const now = Date.now();
+  const entry = store.get(key);
+
+  if (!entry || entry.resetAt <= now) {
+    store.prune(now, MAX_RATE_LIMIT_ENTRIES);
+    store.set(key, { count: 1, resetAt: now + windowMs });
+    return;
+  }
+
+  if (entry.count >= maxRequests) {
+    throw new RateLimitError(`Rate limit exceeded for ${key.split(":")[0]}. Try again later.`);
+  }
+
+  store.set(key, { count: entry.count + 1, resetAt: entry.resetAt });
+}
 
 export function enforceRateLimit(
   req: Request,
@@ -159,22 +237,6 @@ export function enforceRateLimit(
   maxRequests: number,
   windowMs: number
 ): void {
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "local";
-  const key = `${bucket}:${ip}`;
-  const now = Date.now();
-  const entry = rateLimits.get(key);
-
-  if (!entry || entry.resetAt <= now) {
-    rateLimits.set(key, { count: 1, resetAt: now + windowMs });
-    return;
-  }
-
-  if (entry.count >= maxRequests) {
-    throw new RateLimitError(`Rate limit exceeded for ${bucket}. Try again later.`);
-  }
-
-  entry.count += 1;
+  const ip = extractClientIp(req);
+  enforceRateLimitWithStore(defaultRateLimitStore, `${bucket}:${ip}`, maxRequests, windowMs);
 }

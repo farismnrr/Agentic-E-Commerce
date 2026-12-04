@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/server/infrastructure/auth/jwt";
 import { runActiveAiPrompt } from "@/server/infrastructure/ai/runner";
-import { enforceRateLimit, handleApiError, parseJsonBody, problemJson } from "@/server/infrastructure/http/rfc9457";
+import { handleApiError, parseJsonBody, problemJson } from "@/server/infrastructure/http/rfc9457";
+import { enforceDistributedRateLimit } from "@/server/infrastructure/http/rate-limit-postgres";
 import { sanitizeDelimiterContent } from "@/server/domain/ai/guardrails";
 
 export const runtime = "nodejs";
@@ -30,7 +31,7 @@ const draftOutputSchema = z.object({
 export async function POST(req: Request) {
   try {
     await requireAdmin();
-    enforceRateLimit(req, "admin:ai-draft", 15, 60_000);
+    await enforceDistributedRateLimit(req, "admin:ai-draft", 15, 60_000);
     const body = await parseJsonBody(req, (data) => draftSchema.parse(data));
 
     const systemPrompt = [

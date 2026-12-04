@@ -148,7 +148,7 @@ export async function setSessionCookies(
     httpOnly: true,
     secure: isSecure,
     sameSite: "lax",
-    path: "/",
+    path: "/api/auth",
     maxAge: REFRESH_TTL_SECONDS,
   });
 }
@@ -156,6 +156,7 @@ export async function setSessionCookies(
 export async function clearSessionCookies(): Promise<void> {
   const cookieStore = await cookies();
   cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.delete({ name: REFRESH_COOKIE_NAME, path: "/api/auth" });
   cookieStore.delete(REFRESH_COOKIE_NAME);
 }
 

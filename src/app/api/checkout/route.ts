@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/server/infrastructure/auth/jwt";
 import { createCheckoutOrder } from "@/server/application/orders";
-import { enforceRateLimit, handleApiError, parseJsonBody } from "@/server/infrastructure/http/rfc9457";
+import { handleApiError, parseJsonBody } from "@/server/infrastructure/http/rfc9457";
+import { enforceDistributedRateLimit } from "@/server/infrastructure/http/rate-limit-postgres";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ const checkoutSchema = z
 
 export async function POST(req: Request) {
   try {
-    enforceRateLimit(req, "checkout", 20, 60_000);
+    await enforceDistributedRateLimit(req, "checkout", 20, 60_000);
     const user = await requireAuth();
     const body = await parseJsonBody(req, (data) => checkoutSchema.parse(data));
     const result = await createCheckoutOrder({
