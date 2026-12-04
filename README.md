@@ -22,7 +22,7 @@ flowchart LR
 |---|---|
 | **Catalog & PDF Viewer** | Free & paid PDF scores with Page 1 preview, progressive multi-page `pdfjs-dist` viewer for owned scores, and lazy-loaded assets |
 | **Checkout & Delivery** | In-app Midtrans Snap popup, SHA-512 webhook verification, active status sync, and private S3 signed downloads |
-| **AI Music Assistant** | Multi-turn hybrid search (`pgvector` + SQL catalog facets), OWASP LLM Top 10 guardrails, and natural-language cart actions |
+| **AI Music Assistant** | Bounded ReAct tool-calling concierge (`search_catalog`, `get_score_details`, `compare_scores`, `propose_add_to_cart`), hybrid `pgvector` + SQL search, and OWASP LLM01/LLM06 guardrails |
 | **Admin Dashboard (`/dashboard`)** | Live PostgreSQL analytics, order management, score CMS with scoped **Write with AI**, collections, coupons, and AI settings |
 | **Security & Auth** | OIDC + PKCE + ES256 JWKS + `HttpOnly` cookies, password reset via Gmail SMTP/Resend, RFC 9457 errors, W3C `traceparent` logs |
 | **Automation** | Self-hosted n8n workflow triggered on `order.settled` to fetch a live store KPI snapshot |
@@ -66,12 +66,23 @@ Run these commands from the repository root. You need Docker with Compose. Node.
    - Admin dashboard: `http://localhost:3000/dashboard`
    - n8n UI: `http://localhost:5678`
 
-## Development Mode (Hot Reload)
+## Development Mode (Hot Reload & Zero-Dependency Local Demo)
 
-Use [Dockerfile.dev](file:///home/farismnrr/Documents/Projects/Agentic-E-Commerce/Dockerfile.dev) if you want `next dev` hot reload, or run checks locally:
+You can run Solstave locally in dev mode against an isolated PostgreSQL schema (`DB_SCHEMA=solstave_test`) and mock AI/embedding providers without any external API keys or touching production:
 
 ```bash
-pnpm typecheck && pnpm lint --max-warnings=0
+DB_SCHEMA=solstave_test pnpm db:migrate
+DB_SCHEMA=solstave_test pnpm db:seed:demo
+DB_SCHEMA=solstave_test AI_PROVIDER=mock EMBEDDING_PROVIDER=mock PORT=3099 pnpm dev
+```
+
+## Automated Testing & AI Agent Evaluations
+
+```bash
+pnpm test              # Unit, security (BOLA/Midtrans/CLI env), and AI agent eval suites
+pnpm test:evals        # AI Concierge tool-calling & OWASP LLM06 evaluation harness
+RUN_DB_INTEGRATION_TESTS=1 DB_SCHEMA=solstave_test pnpm test:integration
+pnpm typecheck && pnpm lint
 ```
 
 ## Documentation
