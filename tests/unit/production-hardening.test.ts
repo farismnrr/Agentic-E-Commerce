@@ -117,14 +117,13 @@ describe("Production Hardening Checks", () => {
     expect(validateCsrfOrigin(midtransWebhook)).toBe(true);
   });
 
-  it("Dockerfile enforces non-root USER nextjs and excludes coding CLIs", () => {
+  it("Dockerfile enforces non-root USER nextjs and installs subscription CLIs in /opt/cli", () => {
     const dockerfile = fs.readFileSync(
       path.resolve(process.cwd(), "Dockerfile"),
       "utf8"
     );
     expect(dockerfile).toContain("USER nextjs");
-    expect(dockerfile).not.toContain("@anthropic-ai/claude-code");
-    expect(dockerfile).not.toContain("@openai/codex");
+    expect(dockerfile).toContain("COPY --from=cli /opt/cli /opt/cli");
   });
 
   it("createCheckoutOrder generates high-entropy cryptographic hex order IDs", async () => {
