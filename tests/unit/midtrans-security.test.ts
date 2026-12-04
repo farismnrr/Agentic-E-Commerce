@@ -1,0 +1,170 @@
+import crypto from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { verifyMidtransSignature } from "@/server/infrastructure/midtrans/client";
+
+const { mockApplyOrderStatusTransition, mockNotifyN8nOrderSettled } = vi.hoisted(() => ({
+  mockApplyOrderStatusTransition: vi.fn(),
+  mockNotifyN8nOrderSettled: vi.fn(),
+}));
+
+vi.mock("@/server/application/orders", () => ({
+  applyOrderStatusTransition: mockApplyOrderStatusTransition,
+}));
+
+vi.mock("@/server/infrastructure/n8n/webhook", () => ({
+  notifyN8nOrderSettled: mockNotifyN8nOrderSettled,
+}));
+
+import { POST } from "@/app/api/midtrans/notification/route";
+
+function signMidtrans(orderId: string, statusCode: string, grossAmount: string, serverKey: string) {
+  return crypto
+    .createHash("sha512")
+    .update(`${orderId}${statusCode}${grossAmount}${serverKey}`)
+    .digest("hex");
+}
+
+describe("verifyMidtransSignature", () => {
+  beforeEach(() => {
+    process.env.MIDTRANS_SERVER_KEY = "SB-Mid-server-test-secret";
+  });
+
+  it("accepts a valid SHA-512 signature (case-insensitive)", () => {
+    const sig = signMidtrans("SL-2026-100001", "200", "65000.00", "SB-Mid-server-test-secret");
+    expect(
+      verifyMidtransSignature({
+        orderId: "SL-2026-100001",
+        statusCode: "200",
+        grossAmount: "65000.00",
+        signatureKey: sig,
+      })
+    ).toBe(true);
+
+    expect(
+      verifyMidtransSignature({
+        orderId: "SL-2026-100001",
+        statusCode: "200",
+        grossAmount: "65000.00",
+        signatureKey: sig.toUpperCase(),
+      })
+    ).toBe(true);
+  });
+
+  it("rejects tampered grossAmount, orderId, or wrong-length signature without throwing", () => {
+    const sig = signMidtrans("SL-2026-100001", "200", "65000.00", "SB-Mid-server-test-secret");
+    expect(
+      verifyMidtransSignature({
+        orderId: "SL-2026-100001",
+        statusCode: "200",
+        grossAmount: "1000.00",
+        signatureKey: sig,
+      })
+    ).toBe(false);
+
+    expect(
+      verifyMidtransSignature({
+        orderId: "SL-2026-999999",
+        statusCode: "200",
+        grossAmount: "65000.00",
+        signatureKey: sig,
+      })
+    ).toBe(false);
+
+    expect(
+      verifyMidtransSignature({
+        orderId: "SL-2026-100001",
+        statusCode: "200",
+        grossAmount: "65000.00",
+        signatureKey: "short",
+      })
+    ).toBe(false);
+  });
+});
+
+describe("POST /api/midtrans/notification", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.MIDTRANS_SERVER_KEY = "SB-Mid-server-test-secret";
+  });
+
+  it("returns 401 RFC 9457 Problem Details on invalid signature", async () => {
+    const req = new Request("http://localhost:3099/api/midtrans/notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        order_id: "SL-2026-100001",
+        status_code: "200",
+        gross_amount: "65000.00",
+        signature_key: "deadbeef",
+        transaction_status: "settlement",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("content-type")).toContain("application/problem+json");
+    expect(mockApplyOrderStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it("handles duplicate settlement idempotently without re-triggering n8n", async () => {
+    const sig = signMidtrans("SL-2026-100001", "200", "65000.00", "SB-Mid-server-test-secret");
+    mockApplyOrderStatusTransition.mockResolvedValueOnce({
+      orderId: "SL-2026-100001",
+      status: "Settled",
+      changed: false,
+      ignored: false,
+      reason: "idempotent",
+    });
+
+    const req = new Request("http://localhost:3099/api/midtrans/notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        order_id: "SL-2026-100001",
+        status_code: "200",
+        gross_amount: "65000.00",
+        signature_key: sig,
+        transaction_status: "settlement",
+        payment_type: "qris",
+        transaction_id: "tx-1",
+      }),
+    });
+
+    const res = await POST(req);
+    const json = (await res.json()) as { status: string; changed: boolean };
+    expect(res.status).toBe(200);
+    expect(json.status).toBe("Settled");
+    expect(json.changed).toBe(false);
+    expect(mockNotifyN8nOrderSettled).not.toHaveBeenCalled();
+  });
+
+  it("safely ignores out-of-order expire notification after Settled", async () => {
+    const sig = signMidtrans("SL-2026-100001", "200", "65000.00", "SB-Mid-server-test-secret");
+    mockApplyOrderStatusTransition.mockResolvedValueOnce({
+      orderId: "SL-2026-100001",
+      status: "Settled",
+      changed: false,
+      ignored: true,
+      reason: "invalid_transition",
+    });
+
+    const req = new Request("http://localhost:3099/api/midtrans/notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        order_id: "SL-2026-100001",
+        status_code: "200",
+        gross_amount: "65000.00",
+        signature_key: sig,
+        transaction_status: "expire",
+      }),
+    });
+
+    const res = await POST(req);
+    const json = (await res.json()) as { status: string; changed: boolean; ignored: boolean };
+    expect(res.status).toBe(200);
+    expect(json.status).toBe("Settled");
+    expect(json.changed).toBe(false);
+    expect(json.ignored).toBe(true);
+  });
+});
