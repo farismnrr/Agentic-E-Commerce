@@ -40,6 +40,7 @@ export async function PATCH(
     const result = await applyOrderStatusTransition({
       orderId: id,
       nextStatus,
+      rejectInvalidTransition: true,
     });
     return NextResponse.json(result);
   } catch (err) {

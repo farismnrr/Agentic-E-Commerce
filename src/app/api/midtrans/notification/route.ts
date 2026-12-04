@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { UnauthorizedError } from "@/server/domain/errors";
-import type { OrderStatus } from "@/server/domain/types";
+import { BadRequestError, UnauthorizedError } from "@/server/domain/errors";
+import { mapMidtransStatusToOrderStatus } from "@/server/domain/order-state-machine";
 import { verifyMidtransSignature } from "@/server/infrastructure/midtrans/client";
 import { applyOrderStatusTransition } from "@/server/application/orders";
 import { notifyN8nOrderSettled } from "@/server/infrastructure/n8n/webhook";
@@ -36,19 +36,24 @@ export async function POST(req: Request) {
       throw new UnauthorizedError("Invalid Midtrans webhook signature.", "invalid_signature");
     }
 
-    const txStatus = body.transaction_status;
-    let nextStatus: OrderStatus | null = null;
-
-    if (txStatus === "settlement" || (txStatus === "capture" && body.fraud_status !== "deny")) {
-      nextStatus = "Settled";
-    } else if (txStatus === "expire" || txStatus === "cancel" || txStatus === "deny") {
-      nextStatus = "Expired";
-    } else if (txStatus === "refund" || txStatus === "partial_refund") {
-      nextStatus = "Refunded";
-    }
+    const nextStatus = mapMidtransStatusToOrderStatus(
+      body.transaction_status,
+      body.fraud_status
+    );
 
     if (!nextStatus) {
-      return NextResponse.json({ received: true, orderId: body.order_id, status: "Pending" });
+      return NextResponse.json({
+        received: true,
+        orderId: body.order_id,
+        status: "Pending",
+        changed: false,
+        ignored: true,
+      });
+    }
+
+    const grossAmountNum = Number.parseFloat(body.gross_amount);
+    if (!Number.isFinite(grossAmountNum)) {
+      throw new BadRequestError("Invalid gross_amount.", "invalid_amount");
     }
 
     const result = await applyOrderStatusTransition({
@@ -56,6 +61,7 @@ export async function POST(req: Request) {
       nextStatus,
       paymentMethod: body.payment_type,
       midtransTxId: body.transaction_id,
+      expectedGrossAmountIdr: grossAmountNum,
     });
 
     if (result.status === "Settled" && result.changed) {
@@ -72,6 +78,7 @@ export async function POST(req: Request) {
       orderId: result.orderId,
       status: result.status,
       changed: result.changed,
+      ignored: result.ignored,
     });
   } catch (err) {
     return handleApiError(err, req);

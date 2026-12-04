@@ -1,12 +1,16 @@
+import crypto from "node:crypto";
 import {
   BadRequestError,
+  ConflictError,
   NotFoundError,
 } from "@/server/domain/errors";
+import { evaluateOrderTransition } from "@/server/domain/order-state-machine";
 import {
   type AuthUser,
   type LicenseTier,
   type OrderStatus,
 } from "@/server/domain/types";
+import { getActiveTraceContext, logWarn } from "@/server/infrastructure/observability/logger";
 import { queryOne, withTransaction } from "@/server/infrastructure/postgres/db";
 import { getStoreSettingsRow } from "@/server/infrastructure/postgres/repositories";
 import { createMidtransSnapTransaction } from "@/server/infrastructure/midtrans/client";
@@ -27,7 +31,7 @@ export async function createCheckoutOrder(params: {
     throw new BadRequestError("Your cart is empty.");
   }
 
-  const orderId = `SL-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 899999)}`;
+  const orderId = `SL-${new Date().getFullYear()}-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
 
   const created = await withTransaction(async (client) => {
     const scoreIds = Array.from(new Set(params.items.map((i) => i.scoreId)));
@@ -186,19 +190,30 @@ export async function createCheckoutOrder(params: {
   };
 }
 
+export interface OrderTransitionResult {
+  orderId: string;
+  status: OrderStatus;
+  changed: boolean;
+  ignored: boolean;
+  reason: "valid_transition" | "idempotent" | "invalid_transition";
+}
+
 export async function applyOrderStatusTransition(params: {
   orderId: string;
   nextStatus: OrderStatus;
   paymentMethod?: string;
   midtransTxId?: string;
-}): Promise<{ orderId: string; status: OrderStatus; changed: boolean }> {
+  expectedGrossAmountIdr?: number;
+  rejectInvalidTransition?: boolean;
+}): Promise<OrderTransitionResult> {
   const result = await withTransaction(async (client) => {
     const orderRes = await client.query<{
       id: string;
       user_id: string;
       status: OrderStatus;
+      total_idr: number;
       coupon_code: string | null;
-    }>(`SELECT id, user_id, status, coupon_code FROM orders WHERE id = $1 FOR UPDATE`, [
+    }>(`SELECT id, user_id, status, total_idr, coupon_code FROM orders WHERE id = $1 FOR UPDATE`, [
       params.orderId,
     ]);
 
@@ -207,8 +222,39 @@ export async function applyOrderStatusTransition(params: {
       throw new NotFoundError(`Order ${params.orderId} not found.`);
     }
 
-    if (order.status === params.nextStatus) {
-      return { orderId: order.id, status: order.status, changed: false };
+    if (
+      params.expectedGrossAmountIdr !== undefined &&
+      Math.round(params.expectedGrossAmountIdr) !== order.total_idr
+    ) {
+      throw new BadRequestError(
+        "Payment gross amount does not match order total.",
+        "amount_mismatch"
+      );
+    }
+
+    const evaluation = evaluateOrderTransition(order.status, params.nextStatus);
+    if (!evaluation.allowed) {
+      if (params.rejectInvalidTransition) {
+        throw new ConflictError(evaluation.detail, "invalid_order_transition");
+      }
+      return {
+        orderId: order.id,
+        status: order.status,
+        changed: false,
+        ignored: true,
+        reason: evaluation.reason,
+        detail: evaluation.detail,
+      };
+    }
+
+    if (!evaluation.changed) {
+      return {
+        orderId: order.id,
+        status: order.status,
+        changed: false,
+        ignored: false,
+        reason: evaluation.reason,
+      };
     }
 
     if (params.nextStatus === "Settled") {
@@ -253,14 +299,36 @@ export async function applyOrderStatusTransition(params: {
       ]);
     }
 
-    return { orderId: order.id, status: params.nextStatus, changed: true };
+    return {
+      orderId: order.id,
+      status: params.nextStatus,
+      changed: true,
+      ignored: false,
+      reason: evaluation.reason,
+    };
   });
+
+  if (result.ignored) {
+    const trace = await getActiveTraceContext();
+    logWarn({
+      trace,
+      category: "SECURITY_AUDIT",
+      action: "order.transition.ignored_out_of_order",
+      message: `Ignored out-of-order transition for ${result.orderId}: ${result.detail}`,
+    });
+  }
 
   if (result.changed && result.status === "Settled") {
     await sendReceiptForOrder(result.orderId);
   }
 
-  return result;
+  return {
+    orderId: result.orderId,
+    status: result.status,
+    changed: result.changed,
+    ignored: result.ignored,
+    reason: result.reason,
+  };
 }
 
 export async function sendReceiptForOrder(orderId: string): Promise<void> {

@@ -48,6 +48,7 @@ export async function createMidtransSnapTransaction(
 
   const res = await fetch(baseUrl, {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
@@ -128,6 +129,7 @@ export async function getMidtransTransactionStatus(
 
   const res = await fetch(`${baseUrl}/v2/${encodeURIComponent(orderId)}/status`, {
     method: "GET",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",

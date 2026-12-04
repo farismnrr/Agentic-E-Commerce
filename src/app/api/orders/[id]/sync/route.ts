@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ForbiddenError, NotFoundError } from "@/server/domain/errors";
+import { mapMidtransStatusToOrderStatus } from "@/server/domain/order-state-machine";
 import type { OrderStatus } from "@/server/domain/types";
 import { requireAuth } from "@/server/infrastructure/auth/jwt";
 import { queryOne } from "@/server/infrastructure/postgres/db";
@@ -7,7 +8,8 @@ import { getStoreSettingsRow } from "@/server/infrastructure/postgres/repositori
 import { getMidtransTransactionStatus } from "@/server/infrastructure/midtrans/client";
 import { applyOrderStatusTransition } from "@/server/application/orders";
 import { notifyN8nOrderSettled } from "@/server/infrastructure/n8n/webhook";
-import { enforceRateLimit, handleApiError } from "@/server/infrastructure/http/rfc9457";
+import { handleApiError } from "@/server/infrastructure/http/rfc9457";
+import { enforceDistributedRateLimit } from "@/server/infrastructure/http/rate-limit-postgres";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +19,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    enforceRateLimit(req, "orders:sync", 30, 60_000);
+    await enforceDistributedRateLimit(req, "orders:sync", 30, 60_000);
     const user = await requireAuth();
     const { id } = await context.params;
 
@@ -54,21 +56,12 @@ export async function POST(
       );
     }
 
-    const tx = midtransStatus.transactionStatus;
-    let nextStatus: OrderStatus | null = null;
-    if (tx === "settlement") {
-      nextStatus = "Settled";
-    } else if (tx === "capture") {
-      if (midtransStatus.fraudStatus !== "challenge" && midtransStatus.fraudStatus !== "deny") {
-        nextStatus = "Settled";
-      }
-    } else if (tx === "refund" || tx === "partial_refund") {
-      nextStatus = "Refunded";
-    } else if (tx === "expire" || tx === "cancel" || tx === "deny") {
-      nextStatus = "Expired";
-    }
+    const nextStatus = mapMidtransStatusToOrderStatus(
+      midtransStatus.transactionStatus,
+      midtransStatus.fraudStatus
+    );
 
-    if (!nextStatus) {
+    if (!nextStatus || nextStatus === "Pending") {
       return NextResponse.json(
         { orderId: order.id, status: "Pending" as OrderStatus, changed: false },
         { headers: { "Cache-Control": "no-store" } }
