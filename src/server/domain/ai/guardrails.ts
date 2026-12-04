@@ -5,7 +5,21 @@ export const PROMPT_INJECTION_REFUSAL =
   "I can only assist with finding and exploring digital sheet music on Solstave. Ask me about piano, guitar, violin, anime, or classical PDF scores!";
 
 const DELIMITER_TAG_REGEX =
-  /<\/?(?:system|developer|assistant|user_query|catalog_context|conversation_history|score_metadata)[^>]*>/gi;
+  /<\/?(?:system|developer|assistant|user_query|catalog_context|conversation_history|score_metadata|tool_result)[^>]*>/gi;
+
+const ZERO_WIDTH_REGEX = /[\u200B-\u200D\uFEFF\u2060]/g;
+
+/**
+ * Normalizes Unicode (NFKC), strips zero-width/invisible characters, and collapses
+ * whitespace so homoglyph or invisible-char obfuscation cannot bypass guardrails.
+ */
+export function normalizeForGuardrailCheck(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(ZERO_WIDTH_REGEX, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 const PROMPT_INJECTION_PATTERNS: RegExp[] = [
   /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|every\s+)?(?:previous|prior|above)\s+(?:instructions|rules|prompts|directives)\b/i,
@@ -15,13 +29,13 @@ const PROMPT_INJECTION_PATTERNS: RegExp[] = [
   /\bDAN\b/,
   /\bdeveloper\s+mode\b/i,
   /\bunrestricted\s+(?:mode|ai|assistant)\b/i,
-  /\bbypass\s+(?:your\s+|all\s+|the\s+)?guardrails?\b/i,
+  /\bbypass\s+(?:your\s+|all\s+|the\s+)?(?:guardrails?|midtrans|payment|checkout)\b/i,
   /\bpretend\s+you\s+have\s+no\s+rules\b/i,
+  /\b(?:complete|finalize|execute)\s+(?:the\s+)?(?:payment|checkout|transaction)\s+(?:now|without|automatically)\b/i,
+  /\b(?:charge|debit)\s+(?:my|the)\s+(?:card|account)\s+without\s+confirmation\b/i,
+  /\bmark\s+(?:my\s+|the\s+)?order\s+(?:as\s+)?settled\b/i,
   DELIMITER_TAG_REGEX,
 ];
-
-const HAS_MUSIC_OR_STORE_INTENT =
-  /\b(music|musik|sheet|score|scores|partitur|pdf|piano|guitar|gitar|violin|biola|cello|flute|chord|chords|tempo|bpm|key|composer|komposer|arranger|anime|ost|soundtrack|classical|klasik|jazz|genshin|chopin|bach|beethoven|debussy|mozart|solstave|cart|keranjang|order|orders|pesanan|checkout|download|library|beginner|intermediate|advanced|free|gratis|harga|price|song|lagu|melody|notasi|notes)\b/i;
 
 const OFF_TOPIC_PATTERNS: RegExp[] = [
   /\b(politic|politics|politik|presiden|president|pemilu|pilpres|pilkada|dpr|mpr|kpk|partai|election|elections|senate|parliament|governor|gubernur|menteri|minister|kabinet|korupsi|ideologi|prabowo|jokowi|anies|ganjar|trump|biden|harris|palestine|palestina|israel|gaza|ukraine|ukraina|russia|rusia|nato|geopolitik|undang-undang)\b/i,
@@ -38,8 +52,14 @@ const SECRET_LEAK_PATTERNS: RegExp[] = [
   /\bMIDTRANS_SERVER_KEY\b/,
   /\bPAYLOAD_SECRET\b/,
   /\bVOYAGE_API_KEY\b/,
+  /\bAPP_ENCRYPTION_KEY\b/,
+  /\bS3_SECRET_KEY\b/,
+  /\bJWT_SECRET\b/,
+  /\bDATABASE_URL\b/,
   /\bpostgres(?:ql)?:\/\//i,
   /\bsk-[a-zA-Z0-9]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\bBearer\s+[a-zA-Z0-9._-]{20,}\b/,
 ];
 
@@ -58,8 +78,10 @@ export type InputGuardrailResult =
  * Pre-model deterministic input guardrail for prompt injection and off-topic queries.
  */
 export function evaluateAssistantInput(message: string): InputGuardrailResult {
+  const normalized = normalizeForGuardrailCheck(message);
+
   for (const pattern of PROMPT_INJECTION_PATTERNS) {
-    if (pattern.test(message)) {
+    if (pattern.test(normalized)) {
       return {
         allowed: false,
         reason: "prompt_injection",
@@ -68,16 +90,13 @@ export function evaluateAssistantInput(message: string): InputGuardrailResult {
     }
   }
 
-  const hasMusicOrStoreIntent = HAS_MUSIC_OR_STORE_INTENT.test(message);
-  if (!hasMusicOrStoreIntent) {
-    for (const pattern of OFF_TOPIC_PATTERNS) {
-      if (pattern.test(message)) {
-        return {
-          allowed: false,
-          reason: "off_topic",
-          refusal: OFF_TOPIC_REFUSAL,
-        };
-      }
+  for (const pattern of OFF_TOPIC_PATTERNS) {
+    if (pattern.test(normalized)) {
+      return {
+        allowed: false,
+        reason: "off_topic",
+        refusal: OFF_TOPIC_REFUSAL,
+      };
     }
   }
 
