@@ -161,6 +161,18 @@ describe("Catalog Retrieval & Agent Tools", () => {
       extractQueryFacets("Minecraft piano")
     );
     expect(minecraft).toEqual([]);
+
+    const browseEn = filterAndRankCandidates(
+      mixedCandidates,
+      extractQueryFacets("what scores do you have?")
+    );
+    expect(browseEn.length).toBe(2);
+
+    const browseId = filterAndRankCandidates(
+      mixedCandidates,
+      extractQueryFacets("ada lagu apa aja?")
+    );
+    expect(browseId.length).toBe(2);
   });
 
   it("validates all 4 allowed agent tools and rejects invalid/unauthorized calls", () => {

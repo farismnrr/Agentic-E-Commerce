@@ -228,6 +228,30 @@ const GENERIC_QUERY_STOPWORDS = new Set([
   "bro",
   "min",
   "kak",
+  "all",
+  "catalog",
+  "catalogue",
+  "available",
+  "list",
+  "browse",
+  "daftar",
+  "semua",
+  "apa",
+  "your",
+  "our",
+  "store",
+  "solstave",
+  "popular",
+  "featured",
+  "latest",
+  "options",
+  "selection",
+  "library",
+  "digital",
+  "printable",
+  "pilihan",
+  "koleksi",
+  "toko",
 ]);
 
 /**
@@ -429,8 +453,11 @@ export function filterAndRankCandidates<T extends CatalogScoreCandidate>(
     return scored.slice(0, limit).map((entry) => entry.score);
   }
 
-  return facetFiltered
-    .filter((s) => s.similarity === undefined || s.similarity >= minSimilarity)
-    .sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0))
-    .slice(0, limit);
+  const sorted = [...facetFiltered].sort(
+    (a, b) => (b.similarity ?? 0) - (a.similarity ?? 0)
+  );
+  const aboveCutoff = sorted.filter(
+    (s) => s.similarity === undefined || s.similarity >= minSimilarity
+  );
+  return (aboveCutoff.length > 0 ? aboveCutoff : sorted).slice(0, limit);
 }
