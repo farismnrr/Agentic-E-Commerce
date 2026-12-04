@@ -23,6 +23,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN pnpm build
 
+FROM node:22-slim AS cli
+RUN npm install --prefix /opt/cli --omit=dev --no-audit --no-fund \
+    @anthropic-ai/claude-code \
+    @openai/codex \
+    && npm cache clean --force
+
 FROM node:22-slim AS runner
 WORKDIR /app
 
@@ -38,6 +44,10 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+
+COPY --from=cli /opt/cli /opt/cli
+RUN ln -s /opt/cli/node_modules/.bin/claude /usr/local/bin/claude \
+    && ln -s /opt/cli/node_modules/.bin/codex /usr/local/bin/codex
 
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
