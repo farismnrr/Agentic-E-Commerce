@@ -150,10 +150,15 @@ export function SettingsView() {
 
   // Single Active Model (derived from the single active provider)
   const [availableModels, setAvailableModels] = useState<{ id: string; label: string }[]>([]);
-  const [selectedModel, setSelectedModel] = useState("");
+  const [selectedModel, setSelectedModel] = useState(storeSettings.activeAiModel ?? "");
   const [modelsLoading, setModelsLoading] = useState(false);
   const [providersError, setProvidersError] = useState<string | null>(null);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const savedModelRef = React.useRef<string | null>(storeSettings.activeAiModel ?? null);
+
+  useEffect(() => {
+    savedModelRef.current = storeSettings.activeAiModel ?? null;
+  }, [storeSettings.activeAiModel]);
 
   const activeProvider = providers.find((p) => p.enabled) ?? null;
   const activeProviderId = activeProvider?.id ?? null;
@@ -324,9 +329,12 @@ export function SettingsView() {
               ]
             : [{ id: "default", label: "Default Local Model" }];
       setAvailableModels(staticModels);
-      setSelectedModel((prev) =>
-        staticModels.some((m) => m.id === prev) ? prev : (staticModels[0]?.id ?? "")
-      );
+      setSelectedModel((prev) => {
+        if (prev && staticModels.some((m) => m.id === prev)) return prev;
+        const saved = savedModelRef.current;
+        if (saved && staticModels.some((m) => m.id === saved)) return saved;
+        return staticModels[0]?.id ?? "";
+      });
       return;
     }
 
@@ -351,9 +359,12 @@ export function SettingsView() {
       .then((models) => {
         if (cancelled) return;
         setAvailableModels(models);
-        setSelectedModel((prev) =>
-          models.some((m) => m.id === prev) ? prev : (models[0]?.id ?? "")
-        );
+        setSelectedModel((prev) => {
+          if (prev && models.some((m) => m.id === prev)) return prev;
+          const saved = savedModelRef.current;
+          if (saved && models.some((m) => m.id === saved)) return saved;
+          return models[0]?.id ?? "";
+        });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -372,6 +383,13 @@ export function SettingsView() {
       cancelled = true;
     };
   }, [activeProviderId, activeProviderKind]);
+
+  useEffect(() => {
+    const saved = storeSettings.activeAiModel;
+    if (saved && availableModels.some((m) => m.id === saved)) {
+      setSelectedModel(saved);
+    }
+  }, [storeSettings.activeAiModel, availableModels]);
 
   useEffect(() => {
     if (signInProgram !== "chatgpt" || !planPrompt) return;
@@ -786,9 +804,20 @@ export function SettingsView() {
                 >
                   <Select
                     value={selectedModel || storeSettings.activeAiModel || ""}
-                    onValueChange={(val) => {
+                    onValueChange={async (val) => {
+                      const prev = selectedModel;
                       setSelectedModel(val);
-                      void updateStoreSettings({ activeAiModel: val });
+                      setModelsError(null);
+                      try {
+                        await updateStoreSettings({ activeAiModel: val });
+                        toast.success("Active model updated");
+                      } catch (err) {
+                        setSelectedModel(prev);
+                        const msg =
+                          err instanceof Error ? err.message : "Failed to save active model";
+                        setModelsError(msg);
+                        toast.error(msg);
+                      }
                     }}
                     disabled={modelsLoading || availableModels.length === 0}
                   >
