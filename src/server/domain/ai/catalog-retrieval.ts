@@ -20,6 +20,7 @@ export interface QueryFacets {
   instrument: "guitar" | "jazz" | "piano" | "violin" | null;
   eraHint: "anime" | "game" | "indonesian" | "j-pop" | null;
   entityTokens: string[];
+  hasDisjunction?: boolean;
 }
 
 export interface HistoryTurn {
@@ -312,6 +313,7 @@ export function extractQueryFacets(query: string): QueryFacets {
     instrument,
     eraHint,
     entityTokens,
+    hasDisjunction: /\b(or|atau)\b/i.test(query),
   };
 }
 
@@ -393,7 +395,7 @@ export function filterAndRankCandidates<T extends CatalogScoreCandidate>(
     if (facets.instrument && !s.instrument.toLowerCase().includes(facets.instrument)) {
       return false;
     }
-    if (facets.eraHint) {
+    if (facets.eraHint && facets.entityTokens.length === 0) {
       const hay = `${s.era} ${s.title} ${s.description}`.toLowerCase();
       if (!hay.includes(facets.eraHint)) return false;
     }
@@ -401,19 +403,30 @@ export function filterAndRankCandidates<T extends CatalogScoreCandidate>(
   });
 
   if (facets.entityTokens.length > 0) {
-    const withHits = facetFiltered
+    const scored = facetFiltered
       .map((s) => {
         const hay = `${s.title} ${s.composer} ${s.arranger ?? ""} ${s.era} ${s.description}`.toLowerCase();
         const entityHits = facets.entityTokens.filter((t) => hay.includes(t)).length;
-        return { score: s, entityHits };
+        const matchesEra = facets.eraHint ? hay.includes(facets.eraHint) : false;
+        return { score: s, entityHits, matchesEra };
       })
-      .filter((entry) => entry.entityHits > 0)
+      .filter((entry) =>
+        facets.eraHint && facets.hasDisjunction
+          ? entry.entityHits > 0 || entry.matchesEra
+          : entry.entityHits > 0
+      )
       .sort((a, b) => {
+        const aHasEntity = a.entityHits > 0 ? 1 : 0;
+        const bHasEntity = b.entityHits > 0 ? 1 : 0;
+        if (bHasEntity !== aHasEntity) return bHasEntity - aHasEntity;
         if (b.entityHits !== a.entityHits) return b.entityHits - a.entityHits;
+        const aEra = a.matchesEra ? 1 : 0;
+        const bEra = b.matchesEra ? 1 : 0;
+        if (bEra !== aEra) return bEra - aEra;
         return (b.score.similarity ?? 0) - (a.score.similarity ?? 0);
       });
 
-    return withHits.slice(0, limit).map((entry) => entry.score);
+    return scored.slice(0, limit).map((entry) => entry.score);
   }
 
   return facetFiltered

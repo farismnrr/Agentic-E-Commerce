@@ -123,6 +123,44 @@ describe("Catalog Retrieval & Agent Tools", () => {
 
     const faceted = filterAndRankCandidates(candidates, conv.facets);
     expect(faceted.map((s) => s.id)).toEqual(["2"]);
+
+    const mixedCandidates = [
+      {
+        id: "genshin-1",
+        title: "Fathomless Swirls in the Forest (Genshin Impact OST)",
+        composer: "HOYO-MiX",
+        era: "Game OST",
+        instrument: "Solo Piano",
+        difficulty: "Intermediate",
+        priceIdr: 39000,
+        isFree: false,
+        description: "Genshin Impact intermediate solo piano",
+        similarity: 0.65,
+      },
+      {
+        id: "anime-1",
+        title: "Otouto Mitai na Sonzai (Your Lie in April OST)",
+        composer: "Masaru Yokoyama",
+        era: "Anime OST",
+        instrument: "Solo Piano",
+        difficulty: "Intermediate",
+        priceIdr: 35000,
+        isFree: false,
+        description: "Anime OST intermediate solo piano",
+        similarity: 0.72,
+      },
+    ];
+    const genshinOrAnime = filterAndRankCandidates(
+      mixedCandidates,
+      extractQueryFacets("Intermediate Genshin Impact or anime piano")
+    );
+    expect(genshinOrAnime.map((s) => s.id)).toEqual(["genshin-1", "anime-1"]);
+
+    const minecraft = filterAndRankCandidates(
+      mixedCandidates,
+      extractQueryFacets("Minecraft piano")
+    );
+    expect(minecraft).toEqual([]);
   });
 
   it("validates all 4 allowed agent tools and rejects invalid/unauthorized calls", () => {
