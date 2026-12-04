@@ -18,7 +18,9 @@ RUN npm install --prefix /opt/cli --no-audit --no-fund \
 WORKDIR /app
 
 COPY package.json ./
-RUN pnpm install
+RUN pnpm install && chown -R node:node /app
+
+USER node
 
 EXPOSE 3000
 
