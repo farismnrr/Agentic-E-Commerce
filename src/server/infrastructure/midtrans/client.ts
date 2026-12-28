@@ -28,6 +28,12 @@ function getServerKey(): string {
   return key;
 }
 
+function getWebhookSignatureKey(): string {
+  const signatureKey = process.env.MIDTRANS_SIGNATURE_SECRET_KEY?.trim();
+  if (signatureKey) return signatureKey;
+  return getServerKey();
+}
+
 function getAppBaseUrl(): string {
   const url = process.env.NEXT_PUBLIC_SERVER_URL?.trim();
   if (!url) throw new Error("NEXT_PUBLIC_SERVER_URL environment variable is required");
@@ -99,8 +105,8 @@ export function verifyMidtransSignature(params: {
   grossAmount: string;
   signatureKey: string;
 }): boolean {
-  const serverKey = getServerKey();
-  const raw = `${params.orderId}${params.statusCode}${params.grossAmount}${serverKey}`;
+  const signatureSecret = getWebhookSignatureKey();
+  const raw = `${params.orderId}${params.statusCode}${params.grossAmount}${signatureSecret}`;
   const expectedHex = crypto.createHash("sha512").update(raw).digest("hex");
 
   const expectedBuf = Buffer.from(expectedHex, "utf8");

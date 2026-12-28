@@ -46,30 +46,9 @@ services:
       - default
       - shared-network
 
-  shared-postgres:
-    image: pgvector/pgvector:pg17
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-sheetmusic}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:-sheetmusic_db}
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
-
   db-migrate:
     image: pgvector/pgvector:pg17
     restart: "no"
-    depends_on:
-      shared-postgres:
-        condition: service_healthy
     environment:
       PGHOST: shared-postgres
       PGPORT: "5432"
@@ -80,6 +59,8 @@ services:
     command: []
     volumes:
       - ./scripts/migrations:/migrations:ro
+    networks:
+      - shared-network
 
   minio:
     image: pgsty/minio:latest
@@ -125,7 +106,7 @@ services:
     container_name: sheetmusic_n8n
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5678:5678"
+      - "5678:5678"
     environment:
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
       WEBHOOK_URL: http://n8n:5678/
@@ -139,7 +120,6 @@ services:
       - default
 
 volumes:
-  postgres_data:
   minio_data:
   n8n_data:
   ai_plans_data:

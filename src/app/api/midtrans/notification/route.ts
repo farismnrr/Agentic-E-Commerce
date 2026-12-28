@@ -36,6 +36,14 @@ export async function POST(req: Request) {
       throw new UnauthorizedError("Invalid Midtrans webhook signature.", "invalid_signature");
     }
 
+    if (body.order_id.startsWith("payment_notif_test_")) {
+      return NextResponse.json({
+        received: true,
+        orderId: body.order_id,
+        test: true,
+      });
+    }
+
     const nextStatus = mapMidtransStatusToOrderStatus(
       body.transaction_status,
       body.fraud_status

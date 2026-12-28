@@ -27,6 +27,7 @@ function signMidtrans(orderId: string, statusCode: string, grossAmount: string, 
 describe("verifyMidtransSignature", () => {
   beforeEach(() => {
     process.env.MIDTRANS_SERVER_KEY = "SB-Mid-server-test-secret";
+    delete process.env.MIDTRANS_SIGNATURE_SECRET_KEY;
   });
 
   it("accepts a valid SHA-512 signature (case-insensitive)", () => {
@@ -79,12 +80,47 @@ describe("verifyMidtransSignature", () => {
       })
     ).toBe(false);
   });
+
+  it("prefers MIDTRANS_SIGNATURE_SECRET_KEY over MIDTRANS_SERVER_KEY when set", () => {
+    process.env.MIDTRANS_SIGNATURE_SECRET_KEY = "SB-Mid-signature-secret-override";
+    const sigFromSignatureSecret = signMidtrans(
+      "SL-2026-100001",
+      "200",
+      "65000.00",
+      "SB-Mid-signature-secret-override"
+    );
+    const sigFromServerKey = signMidtrans(
+      "SL-2026-100001",
+      "200",
+      "65000.00",
+      "SB-Mid-server-test-secret"
+    );
+
+    expect(
+      verifyMidtransSignature({
+        orderId: "SL-2026-100001",
+        statusCode: "200",
+        grossAmount: "65000.00",
+        signatureKey: sigFromSignatureSecret,
+      })
+    ).toBe(true);
+
+    expect(
+      verifyMidtransSignature({
+        orderId: "SL-2026-100001",
+        statusCode: "200",
+        grossAmount: "65000.00",
+        signatureKey: sigFromServerKey,
+      })
+    ).toBe(false);
+  });
 });
 
 describe("POST /api/midtrans/notification", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.MIDTRANS_SERVER_KEY = "SB-Mid-server-test-secret";
+    delete process.env.MIDTRANS_SIGNATURE_SECRET_KEY;
   });
 
   it("returns 401 RFC 9457 Problem Details on invalid signature", async () => {
@@ -166,5 +202,56 @@ describe("POST /api/midtrans/notification", () => {
     expect(json.status).toBe("Settled");
     expect(json.changed).toBe(false);
     expect(json.ignored).toBe(true);
+  });
+
+  it("acknowledges verified payment_notif_test_* notifications with 200 without touching orders", async () => {
+    process.env.MIDTRANS_SIGNATURE_SECRET_KEY = "SB-Mid-signature-secret-override";
+    const sig = signMidtrans(
+      "payment_notif_test_123",
+      "200",
+      "10000.00",
+      "SB-Mid-signature-secret-override"
+    );
+
+    const req = new Request("http://localhost:3099/api/midtrans/notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        order_id: "payment_notif_test_123",
+        status_code: "200",
+        gross_amount: "10000.00",
+        signature_key: sig,
+        transaction_status: "settlement",
+      }),
+    });
+
+    const res = await POST(req);
+    const json = (await res.json()) as { received: boolean; orderId: string; test: boolean };
+    expect(res.status).toBe(200);
+    expect(json).toEqual({
+      received: true,
+      orderId: "payment_notif_test_123",
+      test: true,
+    });
+    expect(mockApplyOrderStatusTransition).not.toHaveBeenCalled();
+    expect(mockNotifyN8nOrderSettled).not.toHaveBeenCalled();
+  });
+
+  it("rejects payment_notif_test_* notifications with 401 when signature is invalid", async () => {
+    const req = new Request("http://localhost:3099/api/midtrans/notification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        order_id: "payment_notif_test_123",
+        status_code: "200",
+        gross_amount: "10000.00",
+        signature_key: "invalid-signature",
+        transaction_status: "settlement",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(401);
+    expect(mockApplyOrderStatusTransition).not.toHaveBeenCalled();
   });
 });
